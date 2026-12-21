@@ -306,8 +306,8 @@ func TestAnthropicUsageCacheAndMerging(t *testing.T) {
 	if strings.Count(body, `"role":"user"`) != 2 || !strings.Contains(body, `"is_error":true`) {
 		t.Fatalf("tool results not merged: %s", body)
 	}
-	if strings.Count(body, `"cache_control"`) != 3 {
-		t.Fatalf("expected 3 cache breakpoints: %s", body)
+	if strings.Count(body, `"cache_control"`) != 4 {
+		t.Fatalf("expected 4 cache breakpoints (tools, system, previous user turn, newest): %s", body)
 	}
 }
 
@@ -346,5 +346,28 @@ func TestQuotaErrorsAreNotRetried(t *testing.T) {
 		if got := e.IsTransient(); got != c.want {
 			t.Errorf("%d %s: transient=%v want %v", c.code, c.body, got, c.want)
 		}
+	}
+}
+
+// TestVaultKeysDerivation checks the KEY_<PROVIDER> naming: an explicit
+// vault_key wins, otherwise the name is upper-cased with separators folded,
+// and the env names follow as legacy fallbacks without duplicates.
+func TestVaultKeysDerivation(t *testing.T) {
+	cases := []struct {
+		spec Spec
+		want []string
+	}{
+		{Spec{Name: "deepinfra", VaultKey: "KEY_DEEP_INFRA", KeyEnv: []string{"DEEPINFRA_API_KEY"}}, []string{"KEY_DEEP_INFRA", "DEEPINFRA_API_KEY"}},
+		{Spec{Name: "opencode-go", KeyEnv: []string{"OPENCODE_API_KEY"}}, []string{"KEY_OPENCODE_GO", "OPENCODE_API_KEY"}},
+		{Spec{Name: "my.host", KeyEnv: []string{"KEY_MY_HOST"}}, []string{"KEY_MY_HOST"}},
+	}
+	for _, c := range cases {
+		got := c.spec.VaultKeys()
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: VaultKeys = %v, want %v", c.spec.Name, got, c.want)
+		}
+	}
+	if p, ok := Preset("deepinfra"); !ok || p.VaultKey != "KEY_DEEP_INFRA" {
+		t.Errorf("deepinfra preset vault_key = %q", p.VaultKey)
 	}
 }

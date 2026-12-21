@@ -7,6 +7,11 @@
 #
 # In a --brand-dir override, a preset listed there replaces the embedded one
 # of the same name wholesale; set `disabled: true` to drop a preset.
+#
+# Keys: key_env lists the environment variables checked first. vault_key is
+# the key's name in the edgevault vault, which follows the KEY_<PROVIDER>
+# convention shared with marg (e.g. KEY_OPENCODE_GO); it is looked up in each
+# vault_contexts context in order. Left out, it defaults to KEY_<NAME>.
 
 # Provider used when neither config, env, flag nor last-used state picks one.
 default: llamacpp
@@ -52,45 +57,53 @@ presets:
     kind: openai
     base_url: https://api.openai.com/v1
     key_env: [OPENAI_API_KEY]
+    vault_key: KEY_OPENAI
     default_model: gpt-5-mini
     description: OpenAI API
   anthropic:
     kind: anthropic
     base_url: https://api.anthropic.com
     key_env: [ANTHROPIC_API_KEY]
+    vault_key: KEY_ANTHROPIC
     default_model: claude-sonnet-5-5
     description: Anthropic Messages API (prompt caching on)
   deepinfra:
     kind: openai
     base_url: https://api.deepinfra.com/v1/openai
     key_env: [DEEPINFRA_API_KEY, DEEPINFRA_TOKEN]
+    vault_key: KEY_DEEP_INFRA
     default_model: Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo
     description: DeepInfra PAYG (OpenAI-compatible)
   opencode-go:
     kind: openai
     base_url: https://opencode.ai/inference/go/openai/v1
     key_env: [OPENCODE_API_KEY]
+    vault_key: KEY_OPENCODE_GO
     default_model: kimi-k3.1-pro
     description: OpenCode Go subscription models
   opencode:
     kind: openai
     base_url: https://opencode.ai/inference/openai/v1
     key_env: [OPENCODE_API_KEY]
+    vault_key: KEY_OPENCODE
     description: OpenCode Zen PAYG
   openrouter:
     kind: openai
     base_url: https://openrouter.ai/api/v1
     key_env: [OPENROUTER_API_KEY]
+    vault_key: KEY_OPENROUTER
     description: OpenRouter (hundreds of models, PAYG)
   groq:
     kind: openai
     base_url: https://api.groq.com/openai/v1
     key_env: [GROQ_API_KEY]
+    vault_key: KEY_GROQ
     description: Groq
   together:
     kind: openai
     base_url: https://api.together.xyz/v1
     key_env: [TOGETHER_API_KEY]
+    vault_key: KEY_TOGETHER
     # catalog_id is the models.dev provider id when it differs from the name.
     catalog_id: togetherai
     description: Together AI
@@ -98,37 +111,44 @@ presets:
     kind: openai
     base_url: https://api.fireworks.ai/inference/v1
     key_env: [FIREWORKS_API_KEY]
+    vault_key: KEY_FIREWORKS
     catalog_id: fireworks-ai
     description: Fireworks AI
   deepseek:
     kind: openai
     base_url: https://api.deepseek.com/v1
     key_env: [DEEPSEEK_API_KEY]
+    vault_key: KEY_DEEPSEEK
     default_model: deepseek-chat
     description: DeepSeek
   mistral:
     kind: openai
     base_url: https://api.mistral.ai/v1
     key_env: [MISTRAL_API_KEY]
+    vault_key: KEY_MISTRAL
     description: Mistral
   gemini:
     kind: openai
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     key_env: [GEMINI_API_KEY, GOOGLE_API_KEY]
+    vault_key: KEY_GEMINI
     catalog_id: google
     description: Google Gemini (OpenAI-compatible surface)
   xai:
     kind: openai
     base_url: https://api.x.ai/v1
     key_env: [XAI_API_KEY]
+    vault_key: KEY_XAI
     description: xAI Grok
   cerebras:
     kind: openai
     base_url: https://api.cerebras.ai/v1
     key_env: [CEREBRAS_API_KEY]
+    vault_key: KEY_CEREBRAS
     description: Cerebras
   ollama-cloud:
     kind: openai
     base_url: https://ollama.com/v1
     key_env: [OLLAMA_API_KEY]
+    vault_key: KEY_OLLAMA_CLOUD
     description: Ollama Cloud

@@ -157,6 +157,18 @@ prompt appears inline:
 | `a` | allow this tool for the rest of the session |
 | `n` or `Esc` | deny (the model is told, and tries something else) |
 
+### Pickers and key entry
+
+`/connect`, `/model` and missing API keys open a box above the input:
+
+| Key | Action |
+|---|---|
+| typing | filter the list (or type the key; it shows as `•••`) |
+| `↑` / `↓`, `Tab` | move the selection |
+| `Enter` | choose (in a list, a name that isn't listed is used as typed) |
+| `Backspace` / `Ctrl+U` | delete a character / clear |
+| `Esc` or `Ctrl+C` | cancel |
+
 ## 5. Talking to the agent
 
 ### Goals and follow-ups
@@ -165,9 +177,38 @@ Your first message in a session is its goal. Later messages continue the same
 conversation, so the model remembers what it has already read and done. Use
 `/new` to start fresh.
 
-If you type while the model is working, your message is **queued** and handed
-to the model at its next step. You don't need to stop it to correct course:
-"actually, use the v2 API" works mid-run.
+If you type while the model is working, your message **steers** the current
+run: it is handed to the model at its next step. You don't need to stop it to
+correct course: "actually, use the v2 API" works mid-run.
+
+### Several goals in a row: `/queue`
+
+To line up work instead of steering, queue it. Each queued goal starts when
+the run before it finishes, in the same session (so later goals can build on
+earlier ones):
+
+```
+/queue add input validation to the signup handler
+/queue then write tests for it and run them
+/queue                 # list what is waiting
+/queue drop 2          # remove one
+/queue clear           # remove all
+```
+
+If a run fails or you stop it, the queue **pauses** so nothing runs unattended
+after a problem; `/queue run` resumes it. `/goal` shows the current goal, its
+plan and the queue; `/plan` shows just the checklist. The status bar shows
+`queue N` while goals are waiting.
+
+### Delegating research: sub-agents
+
+For broad questions ("where is auth handled and how?", "list every caller of
+`Parse`"), the agent can call the `task` tool. It starts a read-only
+**sub-agent** with a fresh context that searches and reads on its own and
+returns only its final answer. The main conversation pays for a short summary
+instead of every file read along the way, which keeps long sessions small.
+Several `task` calls in one step run in parallel. Sub-agents can't edit files
+or run commands, and their token use is added to the session's `/cost`.
 
 ### Attaching files with `@`
 
@@ -206,15 +247,18 @@ run first with `Esc`.
 
 | Command | What it does |
 |---|---|
-| `/connect [provider[/model]]` | Connect to a provider, optionally choosing a model. With no argument, it reconnects to the current one. Alias: `/provider`. **idle** |
+| `/connect` | Open the provider picker: type to filter, `↑`/`↓` to choose, `Enter` to connect, `Esc` to cancel. Each entry shows where its key would come from. Typing a name that isn't listed (any models.dev id, or `provider/model`) connects to it. After connecting, a model picker opens if the provider serves several models. Aliases: `/provider`, `/login`. **idle** |
+| `/connect <provider>[/<model>]` | Connect to a provider directly, optionally choosing a model. If no key is found, you're asked for one (see [section 8](#8-api-keys-and-the-vault)). **idle** |
 | `/providers` | List all built-in and configured providers, with their endpoints and whether each key resolves (and from where). |
-| `/model` | Show the current model. |
+| `/model` | Open the model picker for the current provider (headless: show the model). **idle** |
 | `/model <id>` | Switch model on the current provider. **idle** |
 | `/model <provider>/<id>` | Switch provider and model together. **idle** |
 | `/models [filter]` | List the models the provider serves, optionally filtered by a substring. |
 | `/models refresh` | Re-download the models.dev catalog (context sizes and prices). |
 | `/toolmode [native\|text]` | Show or set how tools are offered to the model; see [section 16](#16-working-with-small-local-models). **idle** |
-| `/auth` | Check whether the current provider's key resolves. The key itself is never shown. |
+| `/auth [provider]` | Check whether a provider's key resolves, and from where. The key itself is never shown. |
+| `/auth set [provider]` | Enter a key (masked) and save it. It is checked against the provider first; a rejected key isn't saved. |
+| `/auth remove [provider]` | Delete a saved key. Alias: `/logout [provider]`. |
 
 ### Behaviour
 
@@ -222,6 +266,7 @@ run first with `Esc`.
 |---|---|
 | `/mode [autonomous\|supervised]` | Show or set the approval mode; see [section 14](#14-safety-and-approvals). **idle** |
 | `/thinking` | Show or hide the model's reasoning in the transcript. |
+| `/optimize [on\|off]` | Toggle the prompt optimizer; see [section 10](#token-savings). |
 | `/workspace [path]` | Show or change the workspace root. Alias: `/cd`. **idle** |
 | `/config` | Show the effective configuration and where it was loaded from. |
 
@@ -235,6 +280,9 @@ run first with `Esc`.
 | `/resume <id>` | Continue an earlier session; a unique prefix of the id is enough. **idle** |
 | `/continue` | Continue the most recent session. **idle** |
 | `/retry` | Run your last message again, for example after an error or with another model. **idle** |
+| `/queue [goal \| run \| clear \| drop <n>]` | Queue goals to run one after another; with no argument, list the queue. Alias: `/next`. |
+| `/goal` | Show the current goal, its plan, and the queue. |
+| `/plan` | Show the agent's checklist. Alias: `/todo`. |
 | `/undo` | Revert every file the agent changed in response to your last message. **idle** |
 | `/compact` | Summarize older history to free up context. Alias: `/summarize`. **idle** |
 | `/export [file]` | Save the transcript as markdown (default: `sutracoder-<id>.md` in the workspace). |
@@ -246,7 +294,7 @@ run first with `Esc`.
 | `/init` | Have the model study the repository and write an `AGENTS.md` for it. **idle** |
 | `/instructions` | List the instruction files loaded into the system prompt. |
 | `/diff [path]` | Show `git diff` for the workspace, or for one path. |
-| `/cost` | Show tokens used (input, output, cache) and estimated spend. Alias: `/usage`. |
+| `/cost` | Show tokens used (input, output, cache hit rate), tokens saved, and estimated spend. Aliases: `/usage`, `/tokens`. |
 | `/status` | Show provider, model, context use, cost and session. |
 | `/commands` | Reload and list custom commands. |
 | `/skills` | List the skills the agent can load ([section 20](#20-skills)). |
@@ -322,22 +370,53 @@ Keys are never stored in sutracoder's config, and never printed or logged.
 For each provider, sutracoder looks for the key in this order:
 
 1. **Environment variables:** the provider's key variables, in the order listed
-   in [section 7](#7-providers-and-models). Local providers (llamacpp, ollama,
-   marg) only look here.
-2. **The webenv vault:** `GET $VAULT_URL/v1/secrets/<context>/<KEY>` with
-   `Authorization: Bearer $VAULT_TOKEN`. Each context in `vault_contexts` is
-   tried in order; the default is `["sutracoder", "default"]`.
+   in [section 7](#7-providers-and-models).
+2. **A key you saved** at the `/connect` prompt or with `/auth set`. Local
+   providers (llamacpp, ollama, marg) stop here.
+3. **The edgevault vault** (v2 API, `Authorization: Bearer $VAULT_TOKEN`).
+   Each context in `vault_contexts` is tried in order; the default is
+   `["sutracoder", "default"]`.
+   - The vault key is named `KEY_<PROVIDER>`, the provider's name in upper
+     case with `-` and `.` turned into `_`: `KEY_OPENAI`, `KEY_OPENCODE_GO`.
+     Some presets name theirs explicitly (deepinfra uses `KEY_DEEP_INFRA`);
+     `/providers` shows the name to use. The provider's environment variable
+     names are also tried as vault keys, for older entries.
+   - sutracoder lists each context once (`GET /v1/secrets/<context>`, names
+     only) and fetches a value (`GET /v1/secrets/<context>/<KEY>`) only for a
+     key that is actually there. `/providers` and the `/connect` picker use the
+     listings alone, so they never pull secret values.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment, or else from
      `~/docker/stack/.env`.
    - Lookups are cached for the life of the process.
-   - If the vault is unreachable, sutracoder notices once and fails fast after
-     that, so it never hangs.
+   - If the vault is unreachable, or rejects `VAULT_TOKEN` (HTTP 401),
+     sutracoder says so once and stops asking it, so it never hangs. A
+     context your token isn't allowed to read (HTTP 403,
+     `VAULT_ALLOWED_CONTEXTS` on the vault) is skipped.
 
-**To add a key for sutracoder:** put it in the `sutracoder` context, or in
-`default` if other apps share it. Add it to the canonical CSV under
-`~/codebox/claritypath/webenv/worker/secrets/`, run `npx wrangler deploy` from
-`~/codebox/claritypath/webenv`, then run `/providers` in sutracoder. It should
-show `key: vault sutracoder/DEEPINFRA_API_KEY` (or similar).
+### Entering a key at the prompt
+
+If no key is found when you connect (with `/connect`, or with your first
+message), sutracoder asks for it in a masked input. The key is tried against
+the provider's model list first; if the provider rejects it, nothing is saved.
+An accepted key is saved to `~/.local/share/sutracoder/credentials.json`, which
+only you can read (mode 0600). It is never written to `config.toml`, never
+logged, and never shown again. An environment variable for the same provider
+still wins over a saved key. To replace a key, run `/auth set`; to delete it,
+run `/auth remove` (or `/logout`).
+
+The vault is read-only, so a typed key can't be saved there. For keys shared
+across machines and apps, keep using the vault.
+
+**To add a key to the vault for sutracoder:** put it in the `sutracoder` context, or in
+`default` if other apps share it, under its `KEY_<PROVIDER>` name. Add a row to
+the context's CSV in `~/codebox/claritypath/vault/worker/secrets/`
+(`sutracoder.secrets.csv`), run `npm run deploy` from
+`~/codebox/claritypath/vault`, and check the name with
+`edgevault list sutracoder`. Then run `/providers` in sutracoder. It should
+show `key: vault sutracoder/KEY_DEEP_INFRA` (or similar).
+
+To search other contexts too, list them in `vault_contexts`, in order, for
+example `vault_contexts = ["sutracoder", "shared", "default"]`.
 
 ### Secret references in config
 
@@ -385,10 +464,11 @@ A missing config file is fine. A complete, commented example is in
 | `temperature` | `0` | sampling temperature (0 = the provider's default) |
 | `workspace` | `"."` | workspace root |
 | `data_dir` | `~/.local/share/sutracoder` | where the database, logs and history live |
-| `shell` | `bash` if found, else `sh` | shell used for commands |
+| `shell` | `bash` if found, else `sh` (looked up on first use) | shell used for commands |
 | `vault_contexts` | `["sutracoder", "default"]` | vault contexts to search for keys |
 | `instructions` | `[]` | extra instruction files appended to the system prompt |
 | `show_thinking` | `true` | show model reasoning in the transcript |
+| `optimize_prompts` | `false` | rewrite long prompts into fewer tokens before sending (`/optimize`) |
 
 ### Provider tables
 
@@ -400,6 +480,7 @@ A missing config file is fine. A complete, commented example is in
 | `base_url` | API root, e.g. `http://192.168.0.67:11434/v1` |
 | `api_key` | a secret reference ([section 8](#8-api-keys-and-the-vault)) |
 | `api_key_env` | an extra environment variable to check first |
+| `vault_key` | the vault key name, when it isn't `KEY_<NAME>` |
 | `model` | the default model for this provider |
 | `models` | a model list to offer when the endpoint can't list its own |
 | `headers` | extra request headers; values may be secret references |
@@ -436,7 +517,7 @@ context_limit = 32768
 `SUTRACODER_SHELL`, `SUTRACODER_MAX_TURNS`, `SUTRACODER_MAX_TOKENS_BUDGET`,
 `SUTRACODER_MAX_TOOL_OUTPUT_BYTES`, `SUTRACODER_SHELL_TIMEOUT_SEC`,
 `SUTRACODER_CONTEXT_LIMIT`, `SUTRACODER_MAX_OUTPUT_TOKENS`,
-`SUTRACODER_TEMPERATURE`, `SUTRACODER_BRAND_DIR`.
+`SUTRACODER_TEMPERATURE`, `SUTRACODER_OPTIMIZE_PROMPTS`, `SUTRACODER_BRAND_DIR`.
 
 `SUTRACODER` is the brand's `env_prefix`. In a rebranded build the variables
 use its prefix instead, for example `ACME_PROVIDER`.
@@ -503,13 +584,56 @@ changed).
 
 Models have a fixed context window. sutracoder tracks how much of it the
 conversation uses, measured from the provider's token counts and shown in the
-status bar. When the conversation nears the limit, it **compacts**
-automatically: it asks the model to summarize the older history, then replaces
-that history with the summary. Recent messages are kept as they are, and a
-tool call is never separated from its result.
+status bar. As the conversation grows, it frees room in two steps, cheapest
+first:
 
-Run `/compact` to do this yourself, for example before switching to a model with
-a smaller context.
+1. **Pruning** (at 60% of the window): old tool output, such as file contents
+   and command output from many steps ago, is replaced with a one-line note.
+   The same goes for the bulky arguments of old `write_file` and `edit_file`
+   calls. The newest output (a quarter of the window) is always kept, and the
+   status line of every result stays so the model knows what succeeded. No
+   model call is needed. If the model needs an old file again, it reads it
+   again.
+2. **Compaction** (at 80%): if pruning wasn't enough, the model summarizes the
+   older history and the summary replaces it. Recent messages are kept as
+   they are, and a tool call is never separated from its result.
+
+Run `/compact` to compact yourself, for example before switching to a model
+with a smaller context. A resumed session continues from the compacted
+conversation, exactly as the model last saw it.
+
+### Token savings
+
+Token use is the main cost of an agent. Besides pruning and compaction,
+sutracoder saves tokens like this:
+
+- **Skipped re-reads.** If the model asks for a file range it has already read
+  and the file hasn't changed, it gets a one-line note instead of the same
+  text again. Any edit, pruning or compaction resets this.
+- **Lean tool output.** Shell output loses terminal colour codes and progress
+  bar redraws, and runs of identical lines are folded into one with a count.
+  `read_file` line numbers carry no padding. `update_plan` returns counts
+  rather than echoing the plan back.
+- **Cheaper edit retries.** `edit_file` accepts a block that differs from the
+  file only in trailing spaces. When a block doesn't match, the error shows the
+  file's actual lines at that spot, so the model can fix the edit without
+  reading the file again.
+- **Prompt caching.** On Anthropic, four cache breakpoints keep the tools,
+  system prompt and all earlier turns cached, even after a wide batch of
+  parallel tool calls. The prompt prefix only changes when pruning or
+  compaction runs, which keeps prefix caches on other providers (llama.cpp,
+  OpenAI, DeepSeek) warm as well.
+- **Sub-agents.** Research done through `task` costs the main conversation only
+  the answer.
+- **Prompt optimizer** (off by default). With `/optimize on`, or
+  `optimize_prompts = true` in the config, any prompt of 400 or more characters
+  is first rewritten by the model into a shorter version with the same
+  meaning. The rewrite is used only if it's at least 10% shorter and keeps
+  every `@file` mention and code block. The transcript shows the before and
+  after token counts.
+
+`/cost` shows the estimated tokens saved, which the status bar also shows
+(`⇣12.3k saved`), along with the cache hit rate.
 
 ### Limits per message
 
@@ -584,7 +708,12 @@ sutracoder -m deepinfra/Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo -p "explain ma
 ```
 
 - **Output:** the answer streams to **stdout**, so you can pipe it. Tool activity
-  (`→ read_file {...}`, failures, warnings) goes to **stderr**; `-q` hides it.
+  (`→ read_file {...}`, failures, warnings) goes to **stderr**, ending with a
+  token summary (`tokens: in 12.3k (80% cached) · out 1.1k · saved ~4.0k`);
+  `-q` hides all of it.
+- **Keys:** headless mode never prompts. A missing key fails the run; set the
+  provider's env var, save the key once in the TUI (`/auth set`), or use the
+  vault.
 - **Input:** `-p -` reads the message from stdin. Words after the flags are added
   to it.
 - **Approvals:** nobody is there to answer them, so restricted actions are
@@ -638,13 +767,15 @@ helps you write good goals.
 | `ls_recursive` | `path?`, `depth?` (4) | Directory tree, skipping `.git`, `node_modules` and similar. |
 | `glob` | `pattern`, `path?` | Finds files by name; supports `**` and `{a,b}`; newest first, up to 300. |
 | `grep_search` | `query`, `path?`, `glob?`, `ignore_case?` | Regex search, using ripgrep when available; up to 200 matches. |
-| `read_file` | `path`, `start_line?`, `end_line?` | Reads up to 2000 lines at a time, with line numbers and paging hints. Refuses binary files. |
+| `read_file` | `path`, `start_line?`, `end_line?` | Reads up to 2000 lines at a time, with line numbers and paging hints. Refuses binary files. Re-reading an unchanged range returns a short note instead. |
 | `write_file` | `path`, `content` | Creates or overwrites a file and shows a diff. Can be undone. |
-| `edit_file` | `path`, `search_block`, `replace_block`, `replace_all?` | Exact search and replace; the search text must be unique unless `replace_all` is set. On a miss, the error suggests the nearest match. Can be undone. |
+| `edit_file` | `path`, `search_block`, `replace_block`, `replace_all?` | Exact search and replace; the search text must be unique unless `replace_all` is set. Differences in trailing spaces only are tolerated. On a miss, the error shows the file's actual lines near the match. Can be undone. |
 | `execute_shell` | `command`, `timeout_sec?` | Runs a command in the workspace; returns exit code, stdout and stderr. |
 | `complete_goal` | `summary` | Marks the goal done, with a summary. |
+| `task` | `prompt`, `description?` | Runs a read-only sub-agent on a research question in a fresh context and returns only its answer ([section 5](#delegating-research-sub-agents)). It can make up to 25 model calls (brand `agent.task_max_turns`). |
+| `load_skill` | `name`, `file?` | Loads a skill's instructions ([section 20](#20-skills)). |
 
-Read-only tools requested together run in parallel. Results always go back to
+Read-only tools requested together run in parallel, `task` included. Results always go back to
 the model in the order it asked for them.
 
 ## 16. Working with small local models
@@ -704,6 +835,7 @@ actual call; this happens at most twice per message.
 | `~/.local/share/sutracoder/interactions/<session>.jsonl` | one JSON record per tool call, for the self-improvement engine |
 | `~/.local/share/sutracoder/state.json` | the last provider and model |
 | `~/.local/share/sutracoder/history.jsonl` | input history |
+| `~/.local/share/sutracoder/credentials.json` | API keys entered at the `/connect` prompt (mode 0600, owner-only) |
 | `~/.cache/sutracoder/models.json` | models.dev catalog (when `/models refresh` downloads it) |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` are respected. Every
@@ -716,8 +848,10 @@ own folders.
 |---|---|
 | `llamacpp unreachable at http://127.0.0.1:8080/v1` | llama.cpp isn't running: start it with `llama-start` (check with `llama-status`), or `/connect` to another provider. |
 | `ollama unreachable at http://127.0.0.1:11434/v1` | Ollama runs on another machine: set `OLLAMA_HOST=192.168.0.67:11434`, or set `base_url` in `[providers.ollama]`. If the Proxmox container is stopped, start it (`pct start 101` on the Proxmox host). |
-| `no API key for deepinfra: set DEEPINFRA_API_KEY or store it in vault context "sutracoder"` | Add the key to the environment or the vault ([section 8](#8-api-keys-and-the-vault)). `/providers` shows where each key resolves from. |
+| `no API key for deepinfra (not in vault contexts sutracoder, default as KEY_DEEP_INFRA) …` | Add the key to the environment or the vault under that name, or type it at the `/connect` prompt ([section 8](#8-api-keys-and-the-vault)). `/providers` shows where each key resolves from. |
 | Every remote provider shows `key missing` | Check `VAULT_URL` and `VAULT_TOKEN`: export them, or check `~/docker/stack/.env`. |
+| `vault rejected VAULT_TOKEN (HTTP 401)` | The token is wrong or was rotated. Copy the current one from the vault deployment into `~/docker/stack/.env`. |
+| `vault context not authorized for this token (HTTP 403 …)` | The vault's `VAULT_ALLOWED_CONTEXTS` excludes that context. sutracoder skips it and tries the next one. |
 | `HTTP 429 … usage limit` / `insufficient_quota` | Your credit or plan is used up. sutracoder doesn't retry this; top up, or switch provider. |
 | `HTTP 503 … high demand` followed by retries | The provider is overloaded. sutracoder retries with backoff; if all retries fail, try another model or `/retry` later. |
 | `does not serve the default X; using Y` | The provider retired the built-in default model. Pick one with `/models` and `/model`, or set `model` in the provider's table. |

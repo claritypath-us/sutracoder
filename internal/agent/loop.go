@@ -74,6 +74,10 @@ type Stats struct {
 	ContextTokens int
 	// ContextLimit is the active context window.
 	ContextLimit int
+	// SavedTokens estimates prompt tokens kept out of the context by
+	// pruning, compaction and skipped re-reads (each later turn would have
+	// re-sent them).
+	SavedTokens int
 }
 
 // Loop is a single agent session's execution engine.
@@ -94,6 +98,7 @@ type Loop struct {
 	contextTokens int
 	limits        Limits
 	pendingUser   []string
+	savedTokens   int
 
 	// messages is owned by the loop goroutine while a run is active; the
 	// controller only touches it (Compact, Retry) while idle.
@@ -179,7 +184,11 @@ func (l *Loop) Goal() string {
 func (l *Loop) Stats() Stats {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return Stats{Turn: l.turn, Usage: l.usage, ContextTokens: l.contextTokens, ContextLimit: l.contextLimitLocked()}
+	saved := l.savedTokens
+	if l.engine != nil {
+		saved += l.engine.ReadSavings() / 4
+	}
+	return Stats{Turn: l.turn, Usage: l.usage, ContextTokens: l.contextTokens, ContextLimit: l.contextLimitLocked(), SavedTokens: saved}
 }
 
 // TokensUsed returns cumulative prompt+completion tokens.
@@ -195,6 +204,10 @@ func (l *Loop) Turn() int {
 	defer l.mu.Unlock()
 	return l.turn
 }
+
+// AddUsage bills usage spent outside the main conversation (sub-agents,
+// the prompt optimizer) to the session without touching context fill.
+func (l *Loop) AddUsage(u provider.Usage) { l.recordUsageNoContext(u) }
 
 // Inject queues a user message to be inserted at the next turn boundary.
 func (l *Loop) Inject(text string) {
@@ -234,6 +247,7 @@ func (l *Loop) Start(ctx context.Context, systemPrompt, goal string) error {
 	l.turn = 0
 	l.usage = provider.Usage{}
 	l.contextTokens = 0
+	l.savedTokens = 0
 	l.pendingUser = nil
 	l.mu.Unlock()
 	l.lastFailed = false
@@ -284,6 +298,7 @@ func (l *Loop) Load(sessionID, systemPrompt string) error {
 	l.turn = calls
 	l.usage = usage
 	l.contextTokens = 0
+	l.savedTokens = 0
 	l.mu.Unlock()
 	return nil
 }
@@ -798,7 +813,10 @@ func sanitizeHistory(msgs []provider.Message) []provider.Message {
 }
 
 // rebuildMessages reconstructs provider messages from persisted turns, plus
-// the session's usage totals and provider-call count.
+// the session's usage totals and provider-call count. A compaction marker
+// restarts the conversation from the system prompt and the stored summary;
+// the kept tail follows as replayed rows (idx -1), whose usage was already
+// counted.
 func rebuildMessages(turns []store.Turn) ([]provider.Message, provider.Usage, int) {
 	var (
 		out   []provider.Message
@@ -806,8 +824,17 @@ func rebuildMessages(turns []store.Turn) ([]provider.Message, provider.Usage, in
 		calls int
 	)
 	for _, t := range turns {
-		switch t.Role {
-		case provider.RoleTool:
+		switch {
+		case t.Role == provider.RoleUser && t.ToolName == compactionMarker:
+			var kept []provider.Message
+			if len(out) > 0 && out[0].Role == provider.RoleSystem {
+				kept = append(kept, out[0])
+			}
+			if t.Content != "" {
+				kept = append(kept, provider.Message{Role: provider.RoleUser, Content: t.Content})
+			}
+			out = kept
+		case t.Role == provider.RoleTool:
 			out = append(out, provider.Message{
 				Role: provider.RoleTool, Content: t.Content, ToolCallID: t.ToolCallID, Name: t.ToolName,
 				IsError: t.Status == tools.StatusFailure,
@@ -817,7 +844,7 @@ func rebuildMessages(turns []store.Turn) ([]provider.Message, provider.Usage, in
 			if t.ToolCalls != "" {
 				_ = json.Unmarshal([]byte(t.ToolCalls), &m.ToolCalls)
 			}
-			if t.Role == provider.RoleAssistant {
+			if t.Role == provider.RoleAssistant && t.Idx >= 0 {
 				calls++
 				usage.PromptTokens += t.PromptTokens
 				usage.CompletionTokens += t.CompletionTokens

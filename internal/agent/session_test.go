@@ -131,7 +131,9 @@ func TestParallelReadOnlyToolsKeepOrder(t *testing.T) {
 func TestDoomLoopWarning(t *testing.T) {
 	l := &Loop{}
 	tc := provider.ToolCall{Name: "read_file", Arguments: `{"path":"a"}`}
-	if l.doomLoopWarning(tc) != "" || l.doomLoopWarning(tc) != "" {
+	// The check counts calls, so the first two must both stay silent.
+	first, second := l.doomLoopWarning(tc), l.doomLoopWarning(tc)
+	if first != "" || second != "" {
 		t.Fatal("warning too early")
 	}
 	if !strings.Contains(l.doomLoopWarning(tc), "3 times") {

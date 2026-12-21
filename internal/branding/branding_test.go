@@ -26,6 +26,7 @@ func TestEmbeddedDefault(t *testing.T) {
 		"default":      {b.Providers.Default, "llamacpp"},
 		"alias":        {b.Providers.Aliases["marga"], "marg"},
 		"vault":        {strings.Join(b.VaultContexts, ","), "sutracoder,default"},
+		"vault env":    {b.VaultEnvFile, "~/docker/stack/.env"},
 		"accent":       {b.Theme.Color("accent"), "212"},
 		"user_agent":   {b.UserAgent, "sutracoder"},
 	}

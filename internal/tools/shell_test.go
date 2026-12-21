@@ -109,3 +109,17 @@ func TestMalformedArgs(t *testing.T) {
 		t.Fatalf("expected failure on malformed args, got %+v", res)
 	}
 }
+
+// TestCleanOutput strips escapes, keeps the last progress redraw and folds
+// repeated lines.
+func TestCleanOutput(t *testing.T) {
+	in := "\x1b[32mok\x1b[0m pkg\n10%\r50%\r100%\nwarn\nwarn\nwarn\nwarn\ndone\r\n"
+	got := cleanOutput(in)
+	want := "ok pkg\n100%\nwarn  [line repeated 4×]\ndone\n"
+	if got != want {
+		t.Fatalf("cleanOutput = %q, want %q", got, want)
+	}
+	if plain := "a\nb\nb\nc\n"; cleanOutput(plain) != plain {
+		t.Fatalf("plain output changed: %q", cleanOutput(plain))
+	}
+}

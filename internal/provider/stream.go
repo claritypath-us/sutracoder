@@ -34,8 +34,7 @@ func newSSEReader(body io.Reader, cancel context.CancelFunc) *sseReader {
 	return r
 }
 
-// next returns the next data payload, or ok=false at end of stream. The SSE
-// "event:" name preceding the payload (if any) is available via eventName.
+// next returns the next data payload, or ok=false at end of stream.
 func (r *sseReader) next() (data string, ok bool) {
 	for r.sc.Scan() {
 		r.timer.Reset(StreamIdleTimeout)
@@ -56,9 +55,6 @@ func (r *sseReader) next() (data string, ok bool) {
 	}
 	return "", false
 }
-
-// eventName returns the most recent SSE event name.
-func (r *sseReader) eventName() string { return r.event }
 
 // close stops the watchdog.
 func (r *sseReader) close() { r.timer.Stop() }

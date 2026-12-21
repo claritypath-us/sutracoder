@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sutracoder/internal/branding"
+	"sutracoder/internal/config"
 )
 
 // denylistPatterns are command substrings/regexes that always require human
@@ -104,10 +105,7 @@ func (e *Engine) RunShell(ctx context.Context, command string, timeout time.Dura
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	shell := e.Shell
-	if shell == "" {
-		shell = "sh"
-	}
+	shell := config.ResolveShell(e.Shell)
 	cmd := exec.CommandContext(cctx, shell, "-c", command)
 	cmd.Dir = e.Root
 	cmd.Env = append(os.Environ(),
@@ -123,6 +121,7 @@ func (e *Engine) RunShell(ctx context.Context, command string, timeout time.Dura
 	runErr := cmd.Run()
 
 	text, truncated := out.String()
+	text = cleanOutput(text)
 	rc := 0
 	if runErr != nil {
 		var ee *exec.ExitError
@@ -151,6 +150,60 @@ func (e *Engine) RunShell(ctx context.Context, command string, timeout time.Dura
 		text = "(no output)"
 	}
 	return Result{Status: StatusSuccess, Stdout: text, Truncated: truncated, ReturnCode: &rc}
+}
+
+// ansiRe matches terminal escape sequences (CSI, OSC, and two-byte ESC
+// codes) that some tools emit even with NO_COLOR / TERM=dumb.
+var ansiRe = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+
+// cleanOutput removes what costs tokens but carries no information: escape
+// sequences, carriage-return progress redraws (only the final state of each
+// line is kept) and runs of identical lines (folded into one line with a
+// repeat count).
+func cleanOutput(s string) string {
+	if strings.IndexByte(s, 0x1b) >= 0 {
+		s = ansiRe.ReplaceAllString(s, "")
+	}
+	if strings.IndexByte(s, '\r') < 0 && !hasRepeats(s) {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		base := strings.TrimSuffix(lines[i], "\r")
+		l := base
+		if k := strings.LastIndexByte(l, '\r'); k >= 0 {
+			l = l[k+1:]
+		}
+		n := 1
+		for i+n < len(lines) && strings.TrimSuffix(lines[i+n], "\r") == base {
+			n++
+		}
+		if n >= 3 && l != "" {
+			out = append(out, fmt.Sprintf("%s  [line repeated %d×]", l, n))
+			i += n - 1
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}
+
+// hasRepeats reports whether s has three identical consecutive non-empty
+// lines (cheap pre-check before the full fold).
+func hasRepeats(s string) bool {
+	prev, run := "", 0
+	for _, l := range strings.Split(s, "\n") {
+		if l != "" && l == prev {
+			run++
+			if run >= 2 {
+				return true
+			}
+		} else {
+			prev, run = l, 0
+		}
+	}
+	return false
 }
 
 // shellTool implements execute_shell(command, timeout_sec?) — runs a command

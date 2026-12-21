@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -27,7 +28,6 @@ const (
 	// ProviderLlamaCPP is the embedded default: a local llama.cpp server at
 	// http://127.0.0.1:8080/v1 (OpenAI-compatible, no key).
 	ProviderLlamaCPP  = "llamacpp"
-	ProviderMarg      = "marg"
 	ProviderOpenAI    = "openai"
 	ProviderAnthropic = "anthropic"
 	ProviderOllama    = "ollama"
@@ -57,8 +57,10 @@ type ProviderConfig struct {
 	Kind string `toml:"kind"`
 	// BaseURL is the API root (…/v1 for OpenAI-compatible endpoints).
 	BaseURL string `toml:"base_url"`
-	// APIKeyEnv names the environment variable / vault key holding the key.
+	// APIKeyEnv names the environment variable holding the key.
 	APIKeyEnv string `toml:"api_key_env"`
+	// VaultKey is the key's name in the vault (default KEY_<NAME>).
+	VaultKey string `toml:"vault_key"`
 	// APIKey is a secret reference: "env:NAME", "vault:context/KEY", or
 	// "vault:KEY" (searched in vault_contexts). Literal keys are accepted
 	// but discouraged.
@@ -122,7 +124,7 @@ type Config struct {
 	DataDir string `toml:"data_dir"`
 	// Shell is the interpreter for execute_shell and !commands.
 	Shell string `toml:"shell"`
-	// VaultContexts are the webenv vault contexts searched, in order, for
+	// VaultContexts are the edgevault vault contexts searched, in order, for
 	// provider keys. Contexts are explicit; "default" holds shared values.
 	VaultContexts []string `toml:"vault_contexts"`
 	// Instructions lists extra instruction files appended to the system
@@ -130,6 +132,9 @@ type Config struct {
 	Instructions []string `toml:"instructions"`
 	// ShowThinking renders streamed chain-of-thought in the transcript.
 	ShowThinking bool `toml:"show_thinking"`
+	// OptimizePrompts rewrites long user prompts into fewer tokens before
+	// they reach the agent (toggle with /optimize).
+	OptimizePrompts bool `toml:"optimize_prompts"`
 	// Providers holds [providers.<name>] overrides and custom endpoints.
 	Providers map[string]ProviderConfig `toml:"providers"`
 	// ConfigPath is the resolved path of the loaded config file (empty if none).
@@ -155,23 +160,33 @@ func Defaults() Config {
 		MaxOutputTokens:    d.MaxOutputTokens,
 		Temperature:        d.Temperature,
 		Workspace:          ".",
-		Shell:              defaultShell(d.Shell),
+		Shell:              d.Shell,
 		VaultContexts:      append([]string(nil), b.VaultContexts...),
 		Instructions:       append([]string(nil), d.Instructions...),
 		ShowThinking:       d.ShowThinking,
+		OptimizePrompts:    d.OptimizePrompts,
 	}
 }
 
-// defaultShell returns the brand's shell if set, else prefers bash (what
-// models expect) and falls back to sh.
-func defaultShell(brandShell string) string {
-	if brandShell != "" {
-		return brandShell
+var (
+	autoShellOnce sync.Once
+	autoShell     string
+)
+
+// ResolveShell returns shell when set, else bash from $PATH (what models
+// expect), else sh. The $PATH lookup runs once, on first use, never at
+// startup.
+func ResolveShell(shell string) string {
+	if shell != "" {
+		return shell
 	}
-	if p, err := exec.LookPath("bash"); err == nil {
-		return p
-	}
-	return "sh"
+	autoShellOnce.Do(func() {
+		autoShell = "sh"
+		if p, err := exec.LookPath("bash"); err == nil {
+			autoShell = p
+		}
+	})
+	return autoShell
 }
 
 // Load resolves configuration: defaults → TOML file → env. A missing config
@@ -241,6 +256,11 @@ func applyEnv(cfg *Config) {
 	set("WORKSPACE", func(v string) { cfg.Workspace = v })
 	set("DATA_DIR", func(v string) { cfg.DataDir = v })
 	set("SHELL", func(v string) { cfg.Shell = v })
+	set("OPTIMIZE_PROMPTS", func(v string) {
+		if on, err := strconv.ParseBool(v); err == nil {
+			cfg.OptimizePrompts = on
+		}
+	})
 	setInt("MAX_TURNS", &cfg.MaxTurns)
 	setInt("MAX_TOKENS_BUDGET", &cfg.MaxTokensBudget)
 	setInt("MAX_TOOL_OUTPUT_BYTES", &cfg.MaxToolOutputBytes)
@@ -299,6 +319,16 @@ func (c Config) InteractionsDir() string { return filepath.Join(c.DataDir, "inte
 
 // StatePath returns the last-used provider/model state file.
 func (c Config) StatePath() string { return filepath.Join(c.DataDir, "state.json") }
+
+// CredentialsPath returns the 0600 file holding API keys saved from the
+// /connect prompt.
+func (c Config) CredentialsPath() string {
+	name := branding.Current().Paths.CredentialsFile
+	if name == "" {
+		name = "credentials.json"
+	}
+	return filepath.Join(c.DataDir, name)
+}
 
 // HistoryPath returns the prompt-history file used by the TUI.
 func (c Config) HistoryPath() string { return filepath.Join(c.DataDir, "history.jsonl") }

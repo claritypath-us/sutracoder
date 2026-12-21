@@ -14,7 +14,8 @@ import (
 func newTestApp(t *testing.T) *App {
 	t.Helper()
 	cfg := config.Defaults()
-	cfg.Provider = config.ProviderMarg
+	cfg.Provider = config.ProviderOllama
+	t.Setenv("OLLAMA_HOST", "")
 	// Port 9 (discard) is never listening, so the health preflight fails fast.
 	cfg.BaseURL = "http://127.0.0.1:9/v1"
 	cfg.DataDir = t.TempDir()
@@ -59,7 +60,7 @@ func TestQuitCommand(t *testing.T) {
 func TestStatusCommand(t *testing.T) {
 	a := newTestApp(t)
 	out, _ := a.HandleCommand("/status")
-	for _, want := range []string{"provider", "marg", "mode", "autonomous", "workspace", "state"} {
+	for _, want := range []string{"provider", "ollama", "mode", "autonomous", "workspace", "state"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("/status missing %q in %q", want, out)
 		}

@@ -50,22 +50,27 @@ func builtinCommands() []*Command {
 	return []*Command{
 		{Name: "help", Aliases: []string{"h", "?"}, Desc: "show commands and keys", run: (*App).cmdHelp},
 		{Name: "status", Desc: "provider, model, context, cost, session", run: func(a *App, _ []string, _ string) (string, bool) { return a.statusText(), false }},
-		{Name: "connect", Aliases: []string{"provider"}, Args: "[provider[/model]]", Desc: "connect or switch provider", IdleOnly: true, run: (*App).cmdConnect},
+		{Name: "connect", Aliases: []string{"provider", "login"}, Args: "[provider[/model]]", Desc: "pick or switch provider (asks for a missing API key and saves it)", IdleOnly: true, run: (*App).cmdConnect},
 		{Name: "providers", Desc: "list providers and whether their key resolves", run: (*App).cmdProviders},
-		{Name: "model", Args: "[id | provider/id]", Desc: "show or switch model", IdleOnly: true, run: (*App).cmdModel},
+		{Name: "model", Args: "[id | provider/id]", Desc: "pick or switch model", IdleOnly: true, run: (*App).cmdModel},
 		{Name: "models", Args: "[filter | refresh]", Desc: "list models served by the provider", run: (*App).cmdModels},
 		{Name: "toolmode", Args: "[native|text]", Desc: "tool-calling protocol (text = for models without native tools)", IdleOnly: true, run: (*App).cmdToolMode},
 		{Name: "mode", Args: "[autonomous|supervised]", Desc: "approval mode", IdleOnly: true, run: (*App).cmdMode},
-		{Name: "auth", Desc: "check the current credential (never prints it)", run: (*App).cmdAuth},
+		{Name: "auth", Args: "[set|remove [provider]]", Desc: "check, enter or remove an API key (never printed)", run: (*App).cmdAuth},
+		{Name: "logout", Args: "[provider]", Desc: "remove a saved API key", run: func(a *App, args []string, _ string) (string, bool) { return a.cmdAuthRemove(firstOr(args, "")) }},
 		{Name: "new", Desc: "start a fresh session", IdleOnly: true, run: (*App).cmdNew},
 		{Name: "clear", Desc: "clear the screen and start a fresh session", IdleOnly: true, run: (*App).cmdClear},
 		{Name: "sessions", Aliases: []string{"history"}, Desc: "list recent sessions", run: (*App).cmdSessions},
 		{Name: "resume", Args: "<id>", Desc: "continue a prior session (id prefix ok)", IdleOnly: true, run: (*App).cmdResume},
 		{Name: "continue", Desc: "resume the most recent session", IdleOnly: true, run: (*App).cmdContinue},
 		{Name: "retry", Desc: "re-run the last message", IdleOnly: true, run: (*App).cmdRetry},
+		{Name: "queue", Aliases: []string{"next"}, Args: "[goal | run | clear | drop <n>]", Desc: "queue goals to run one after another", run: (*App).cmdQueue},
+		{Name: "goal", Desc: "show the current goal, plan and queue", run: (*App).cmdGoal},
+		{Name: "plan", Aliases: []string{"todo"}, Desc: "show the agent's checklist", run: (*App).cmdPlan},
 		{Name: "undo", Desc: "revert file edits from the last message", IdleOnly: true, run: (*App).cmdUndo},
 		{Name: "compact", Aliases: []string{"summarize"}, Desc: "summarize older history to free context", IdleOnly: true, run: (*App).cmdCompact},
-		{Name: "cost", Aliases: []string{"usage"}, Desc: "token usage and estimated spend", run: (*App).cmdCost},
+		{Name: "cost", Aliases: []string{"usage", "tokens"}, Desc: "token usage, savings and estimated spend", run: (*App).cmdCost},
+		{Name: "optimize", Args: "[on|off]", Desc: "rewrite long prompts into fewer tokens before sending", run: (*App).cmdOptimize},
 		{Name: "diff", Args: "[path]", Desc: "show git diff of the workspace", run: (*App).cmdDiff},
 		{Name: "export", Args: "[file]", Desc: "write the session transcript to markdown", run: (*App).cmdExport},
 		{Name: "init", Desc: "analyze the repo and write AGENTS.md", IdleOnly: true, run: (*App).cmdInit},
@@ -166,6 +171,9 @@ func (a *App) cmdHelp(_ []string, _ string) (string, bool) {
 	}
 	b.WriteString(`
 input
+  text             starts a goal, or continues the session when idle
+  text while busy  steers the current run (delivered at its next step)
+  /queue <goal>    runs a goal after the current one finishes
   !<cmd>           run a shell command; its output joins your next message
   @path            attach a file (or directory listing) to your message
   enter send · alt+enter / ctrl+j newline · tab complete · ↑/↓ history
@@ -187,17 +195,20 @@ func (a *App) cmdStop(_ []string, _ string) (string, bool) {
 
 // cmdConnect establishes or switches the provider asynchronously and reports
 // the outcome through the event bus so the TUI never blocks on the network.
+// Without an argument the interactive UI shows a provider picker (headless:
+// reconnect the current provider). A missing API key is asked for and saved.
 func (a *App) cmdConnect(args []string, _ string) (string, bool) {
-	name, model := a.Provider(), ""
+	name, model := "", ""
 	if len(args) > 0 {
 		name, model = splitProviderModel(args[0])
+	} else if !a.Interactive() {
+		name = a.Provider()
 	}
-	if name == a.Provider() && model == "" {
+	if name != "" && name == a.Provider() && model == "" {
 		model = a.Model() // reconnecting: keep the current model
 	}
 	a.runBackground(func(ctx context.Context) error {
-		a.emit(agent.Event{Kind: agent.EventSystem, Text: "connecting to " + name + "…"})
-		return a.connect(ctx, name, model)
+		return a.connectInteractive(ctx, name, model)
 	})
 	return "", false
 }
@@ -215,7 +226,7 @@ func splitProviderModel(s string) (string, string) {
 func (a *App) cmdProviders(_ []string, _ string) (string, bool) {
 	cur := a.Provider()
 	var b strings.Builder
-	b.WriteString("providers (● current · key: env/vault/none needed)\n")
+	b.WriteString("providers (● current · key: env/saved/vault/none needed)\n")
 	for _, n := range a.knownProviders(false) {
 		spec, pc, err := a.resolveSpec(n)
 		if err != nil {
@@ -228,18 +239,19 @@ func (a *App) cmdProviders(_ []string, _ string) (string, bool) {
 		keyState := "no key needed"
 		if !spec.Local || pc.APIKey != "" {
 			// Per-provider timeout: one slow lookup must not starve the rest.
+			// Listings only: no key value is fetched just to show status.
 			ctx, cancel := context.WithTimeout(a.baseCtx, 3*time.Second)
-			_, src, err := a.resolveKey(ctx, spec, pc)
+			src, err := a.locateKey(ctx, spec, pc)
 			cancel()
 			if err == nil {
 				keyState = "key: " + src.String()
 			} else {
-				keyState = "key missing (" + strings.Join(spec.KeyEnv, "/") + ")"
+				keyState = "key missing ($" + firstOr(spec.KeyEnv, "?") + " or vault " + spec.VaultKeys()[0] + ")"
 			}
 		}
 		fmt.Fprintf(&b, " %s %-13s %-44s %s\n", mark, n, clip(spec.BaseURL, 44), keyState)
 	}
-	b.WriteString("connect: /connect <name> or /model <name>/<model-id>\nany models.dev provider id also works (e.g. moonshotai, zai); custom endpoints: [providers.<name>] in config.toml")
+	b.WriteString("connect: /connect (picker) · /connect <name> · /model <name>/<model-id>\nmissing keys are asked for and saved (/auth set|remove); any models.dev provider id also works (e.g. moonshotai, zai); custom endpoints: [providers.<name>] in config.toml")
 	return b.String(), false
 }
 
@@ -247,7 +259,38 @@ func (a *App) cmdProviders(_ []string, _ string) (string, bool) {
 // prefix is a provider and the full string is not itself a served model id.
 func (a *App) cmdModel(args []string, _ string) (string, bool) {
 	if len(args) == 0 {
-		return "model: " + a.displayModel() + "  (list with /models)", false
+		if !a.Interactive() {
+			return "model: " + a.displayModel() + "  (list with /models)", false
+		}
+		a.runBackground(func(ctx context.Context) error {
+			if err := a.ensureConnected(ctx); err != nil {
+				return err
+			}
+			a.mu.Lock()
+			known := len(a.models)
+			prov := a.prov
+			a.mu.Unlock()
+			if known == 0 && prov != nil {
+				lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				ids, err := listModels(lctx, prov)
+				cancel()
+				if err == nil {
+					a.mu.Lock()
+					a.models = ids
+					a.mu.Unlock()
+				}
+			}
+			a.mu.Lock()
+			known = len(a.models)
+			a.mu.Unlock()
+			if known <= 1 {
+				a.emit(agent.Event{Kind: agent.EventSystem, Text: "model: " + a.displayModel() + " (the provider lists no alternatives; /model <id> sets one)"})
+				return nil
+			}
+			a.pickModel(ctx)
+			return nil
+		})
+		return "", false
 	}
 	want := args[0]
 	a.mu.Lock()
@@ -420,17 +463,28 @@ func (a *App) cmdMode(args []string, _ string) (string, bool) {
 
 // cmdAuth reports whether the current provider's credential resolves,
 // without ever printing the secret.
-func (a *App) cmdAuth(_ []string, _ string) (string, bool) {
-	spec, pc, err := a.resolveSpec(a.Provider())
+func (a *App) cmdAuth(args []string, _ string) (string, bool) {
+	target := a.Provider()
+	if len(args) > 0 {
+		switch strings.ToLower(args[0]) {
+		case "set", "login", "add":
+			return a.cmdAuthSet(config.NormalizeProvider(firstOr(args[1:], "")))
+		case "remove", "rm", "delete", "logout":
+			return a.cmdAuthRemove(config.NormalizeProvider(firstOr(args[1:], "")))
+		default:
+			target = config.NormalizeProvider(args[0])
+		}
+	}
+	spec, pc, err := a.resolveSpec(target)
 	if err != nil {
 		return "✗ " + err.Error(), false
 	}
 	ctx, cancel := context.WithTimeout(a.baseCtx, 6*time.Second)
 	defer cancel()
-	_, src, err := a.resolveKey(ctx, spec, pc)
+	src, err := a.locateKey(ctx, spec, pc)
 	switch {
 	case err != nil:
-		return "✗ " + err.Error() + " — /connect will fail", false
+		return "✗ " + err.Error() + " — /auth set " + spec.Name + " enters one", false
 	case src.Kind == "":
 		return "provider " + spec.Name + " is local; no key needed (optional: " + strings.Join(spec.KeyEnv, "/") + ")", false
 	default:
@@ -456,6 +510,7 @@ func (a *App) resetSession() {
 	a.loop = nil
 	a.shellContext = nil
 	a.sessionAllow = map[string]bool{}
+	a.optSaved, a.optUsage = 0, provider.Usage{}
 	a.mu.Unlock()
 	a.engine.ResetSession()
 	a.notifyEvent(agent.Event{Kind: agent.EventPlanUpdated})
@@ -571,9 +626,16 @@ func (a *App) cmdCost(_ []string, _ string) (string, bool) {
 	u := s.Usage
 	var b strings.Builder
 	fmt.Fprintf(&b, "session usage (%s · %s)\n", s.Provider, s.Model)
-	fmt.Fprintf(&b, "  input   %s tokens (cached read %s, cache write %s)\n", kTokens(u.PromptTokens), kTokens(u.CacheReadTokens), kTokens(u.CacheWriteTokens))
+	fmt.Fprintf(&b, "  input   %s tokens (cached read %s, cache write %s", kTokens(u.PromptTokens), kTokens(u.CacheReadTokens), kTokens(u.CacheWriteTokens))
+	if u.PromptTokens > 0 && u.CacheReadTokens > 0 {
+		fmt.Fprintf(&b, ", %d%% from cache", u.CacheReadTokens*100/u.PromptTokens)
+	}
+	b.WriteString(")\n")
 	fmt.Fprintf(&b, "  output  %s tokens\n", kTokens(u.CompletionTokens))
 	fmt.Fprintf(&b, "  context %s / %s\n", kTokens(s.ContextTokens), kTokens(s.ContextLimit))
+	if s.SavedTokens > 0 {
+		fmt.Fprintf(&b, "  saved   ~%s tokens kept out of context (pruning, compaction, skipped re-reads, optimizer)\n", kTokens(s.SavedTokens))
+	}
 	if s.Priced {
 		fmt.Fprintf(&b, "  cost    ≈ $%.4f (models.dev list prices)", s.CostUSD)
 	} else {
@@ -726,7 +788,7 @@ shell      %s
 vault      %s
 custom     %d provider table(s)`,
 		branding.Current().Identity.DisplayName, brandDir, path, cfg.DataDir, cfg.Provider, a.displayModel(), kTokens(lim.ContextLimit), kTokens(lim.MaxOutput),
-		cfg.MaxTurns, cfg.MaxToolOutputBytes, cfg.ShellTimeoutSec, cfg.Shell, vaultState, len(cfg.Providers)), false
+		cfg.MaxTurns, cfg.MaxToolOutputBytes, cfg.ShellTimeoutSec, config.ResolveShell(cfg.Shell), vaultState, len(cfg.Providers)), false
 }
 
 func (a *App) cmdCommands(_ []string, _ string) (string, bool) {
@@ -806,10 +868,23 @@ func (a *App) statusText() string {
 	fmt.Fprintf(&b, "provider  %s (%s)\n", s.Provider, conn)
 	fmt.Fprintf(&b, "model     %s\n", a.displayModel())
 	fmt.Fprintf(&b, "mode      %s\n", s.Mode)
+	optimizer := "off"
+	a.mu.Lock()
+	if a.cfg.OptimizePrompts {
+		optimizer = "on"
+	}
+	a.mu.Unlock()
+	fmt.Fprintf(&b, "optimize  %s\n", optimizer)
+	if s.Queued > 0 {
+		fmt.Fprintf(&b, "queue     %d goal(s) waiting\n", s.Queued)
+	}
 	fmt.Fprintf(&b, "workspace %s\n", s.Workspace)
 	fmt.Fprintf(&b, "state     %s\n", state)
 	fmt.Fprintf(&b, "context   %s / %s\n", kTokens(s.ContextTokens), kTokens(s.ContextLimit))
 	fmt.Fprintf(&b, "session   %s  turns %d  tokens in %s out %s", short(s.SessionID), s.Turn, kTokens(s.Usage.PromptTokens), kTokens(s.Usage.CompletionTokens))
+	if s.SavedTokens > 0 {
+		fmt.Fprintf(&b, "  saved ~%s", kTokens(s.SavedTokens))
+	}
 	if s.Priced {
 		fmt.Fprintf(&b, "  ≈ $%.4f", s.CostUSD)
 	}

@@ -18,7 +18,7 @@ type readTool struct{ e *Engine }
 
 func (t *readTool) Name() string { return "read_file" }
 func (t *readTool) Description() string {
-	return "Read a text file with line numbers, optionally by 1-based inclusive line range (default: first 2000 lines). Reports the total line count so you can page."
+	return "Read a text file with line numbers, optionally by 1-based inclusive line range (default: first 2000 lines). Reports the total line count so you can page. Re-reading an unchanged range returns a short note instead of the same text."
 }
 func (t *readTool) JSONSchema() map[string]any {
 	return map[string]any{
@@ -72,6 +72,10 @@ func (t *readTool) Execute(ctx context.Context, args json.RawMessage) Result {
 		return failf("invalid range", "end_line %d is before start_line %d", a.EndLine, a.StartLine)
 	}
 
+	if t.e.seenRead(abs, st.ModTime().UnixNano(), st.Size(), a.StartLine, a.EndLine) {
+		return Result{Status: StatusSuccess, Stdout: fmt.Sprintf("[%s lines %d-%d are unchanged since you last read them; that output is still above in this conversation, so it is not repeated]", a.Path, a.StartLine, a.EndLine)}
+	}
+
 	// Stream line by line: only the requested window is held in memory, and
 	// output stops once the byte cap is reached.
 	var b strings.Builder
@@ -95,11 +99,11 @@ func (t *readTool) Execute(ctx context.Context, args json.RawMessage) Result {
 				nextLine = lineNo
 				if b.Len() == 0 {
 					// A single oversized line: show what fits.
-					fmt.Fprintf(&b, "%6d\t%s\n", lineNo, firstN(line, max(limit-16, 64)))
+					fmt.Fprintf(&b, "%d\t%s\n", lineNo, firstN(line, max(limit-16, 64)))
 					nextLine = lineNo + 1
 				}
 			} else {
-				fmt.Fprintf(&b, "%6d\t%s\n", lineNo, line)
+				fmt.Fprintf(&b, "%d\t%s\n", lineNo, line)
 			}
 		}
 		if err == io.EOF {
@@ -121,6 +125,12 @@ func (t *readTool) Execute(ctx context.Context, args json.RawMessage) Result {
 		fmt.Fprintf(&b, "[output truncated at the size cap; file has %d lines — continue with start_line=%d]\n", total, nextLine)
 	case shownEnd < total || a.StartLine > 1:
 		fmt.Fprintf(&b, "[lines %d-%d of %d]\n", a.StartLine, shownEnd, total)
+	}
+	if !clipped {
+		// Remember the window actually covered (an end past EOF covers the
+		// rest of the file).
+		end := a.EndLine
+		t.e.rememberRead(abs, st.ModTime().UnixNano(), st.Size(), a.StartLine, end, b.Len())
 	}
 	return Result{Status: StatusSuccess, Stdout: b.String(), Truncated: clipped}
 }
@@ -236,7 +246,15 @@ func (t *editTool) Execute(ctx context.Context, args json.RawMessage) Result {
 	}
 	count := strings.Count(content, search)
 	if count == 0 {
-		return failf("search_block not found", "search_block not found in %s%s; re-read the file and copy the exact text", a.Path, nearMissHint(content, a.SearchBlock))
+		// Models often drop or add trailing spaces. When the block matches
+		// exactly once with trailing whitespace ignored, use the file's own
+		// text for it; anything looser stays an error.
+		if exact, ok := matchIgnoringTrailingSpace(content, search); ok {
+			search, count = exact, 1
+		}
+	}
+	if count == 0 {
+		return failf("search_block not found", "search_block not found in %s%s", a.Path, nearMissHint(content, a.SearchBlock))
 	}
 	if count > 1 && !a.ReplaceAll {
 		return failf("ambiguous search_block",
@@ -262,7 +280,9 @@ func (t *editTool) Execute(ctx context.Context, args json.RawMessage) Result {
 	}
 }
 
-// nearMissHint explains the most common reason an exact match fails.
+// nearMissHint explains the most common reason an exact match fails and,
+// when the block's first line is found, shows the file's actual text there
+// so the model can retry without spending a turn on read_file.
 func nearMissHint(content, search string) string {
 	norm := func(s string) string {
 		lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
@@ -271,18 +291,85 @@ func nearMissHint(content, search string) string {
 		}
 		return strings.Join(lines, "\n")
 	}
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	searchLines := strings.Count(strings.TrimSuffix(search, "\n"), "\n") + 1
 	if strings.Contains(norm(content), norm(search)) {
-		return " (a match exists if indentation/whitespace is ignored — copy the exact indentation)"
+		return " (a match exists if indentation/whitespace is ignored — copy the exact indentation)" + excerpt(lines, firstMatchLine(lines, search), searchLines)
 	}
-	first := strings.TrimSpace(strings.SplitN(search, "\n", 2)[0])
-	if first != "" {
-		for i, l := range strings.Split(content, "\n") {
-			if strings.Contains(l, first) {
-				return fmt.Sprintf(" (its first line appears at line %d; the following lines differ)", i+1)
-			}
+	if at := firstMatchLine(lines, search); at >= 0 {
+		return fmt.Sprintf(" (its first line appears at line %d; the following lines differ)", at+1) + excerpt(lines, at, searchLines)
+	}
+	return "; re-read the file and copy the exact text"
+}
+
+// firstMatchLine returns the index of the first file line containing the
+// search block's first non-blank line, or -1.
+func firstMatchLine(lines []string, search string) int {
+	first := ""
+	for _, l := range strings.Split(search, "\n") {
+		if first = strings.TrimSpace(l); first != "" {
+			break
 		}
 	}
-	return ""
+	if first == "" {
+		return -1
+	}
+	for i, l := range lines {
+		if strings.Contains(l, first) {
+			return i
+		}
+	}
+	return -1
+}
+
+// excerpt renders file lines at..at+n (plus one of context each side, at
+// most 30) with line numbers, for search_block retries.
+func excerpt(lines []string, at, n int) string {
+	if at < 0 {
+		return ""
+	}
+	start := max(at-1, 0)
+	end := min(at+n+1, len(lines), start+30)
+	var b strings.Builder
+	b.WriteString("\nactual text there:\n")
+	for i := start; i < end; i++ {
+		fmt.Fprintf(&b, "%d\t%s\n", i+1, firstN(lines[i], 300))
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// matchIgnoringTrailingSpace finds search in content comparing lines with
+// trailing whitespace removed. It returns the exact matching text of the
+// file when there is exactly one such match.
+func matchIgnoringTrailingSpace(content, search string) (string, bool) {
+	trim := func(l string) string { return strings.TrimRight(l, " \t\r") }
+	cl := strings.SplitAfter(content, "\n")
+	sl := strings.Split(strings.TrimSuffix(search, "\n"), "\n")
+	if len(sl) == 0 || len(sl) > len(cl) {
+		return "", false
+	}
+	found, matches := -1, 0
+	for i := 0; i+len(sl) <= len(cl); i++ {
+		ok := true
+		for j, want := range sl {
+			if trim(strings.TrimSuffix(cl[i+j], "\n")) != trim(want) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matches++
+			found = i
+		}
+	}
+	if matches != 1 {
+		return "", false
+	}
+	exact := strings.Join(cl[found:found+len(sl)], "")
+	if !strings.HasSuffix(search, "\n") {
+		exact = strings.TrimSuffix(strings.TrimSuffix(exact, "\n"), "\r")
+	}
+	return exact, true
 }
 
 // readIfExists returns a file's content and whether it existed.

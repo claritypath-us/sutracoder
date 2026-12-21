@@ -13,7 +13,7 @@ import (
 )
 
 // OpenAIConfig configures the OpenAI-compatible chat-completions adapter.
-// The same adapter serves llama.cpp, marg, Ollama, DeepInfra, OpenRouter,
+// The same adapter serves llama.cpp, Ollama, local proxies, DeepInfra, OpenRouter,
 // OpenCode Go, Groq and any other /v1/chat/completions endpoint purely by
 // varying BaseURL, credentials, and headers.
 type OpenAIConfig struct {

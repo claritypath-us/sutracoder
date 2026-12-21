@@ -75,6 +75,9 @@ type Paths struct {
 	TempPrefix string `yaml:"temp_prefix"`
 	// ExportPrefix prefixes default /export file names.
 	ExportPrefix string `yaml:"export_prefix"`
+	// CredentialsFile is the file (inside the data dir, mode 0600) holding
+	// API keys typed at the /connect prompt.
+	CredentialsFile string `yaml:"credentials_file"`
 }
 
 // Splash configures the TUI opening screen and input box.
@@ -121,6 +124,8 @@ type Defaults struct {
 	Shell string `yaml:"shell"`
 	// Instructions are extra instruction files for every session.
 	Instructions []string `yaml:"instructions"`
+	// OptimizePrompts rewrites long user prompts into fewer tokens first.
+	OptimizePrompts bool `yaml:"optimize_prompts"`
 }
 
 // PromptFiles are brand-folder-relative prompt files.
@@ -133,6 +138,10 @@ type PromptFiles struct {
 	Compact string `yaml:"compact"`
 	// Skills is the preamble of the skills section of the system prompt.
 	Skills string `yaml:"skills"`
+	// Task is the system prompt of read-only sub-agents (the task tool).
+	Task string `yaml:"task"`
+	// Optimize is the system prompt of the prompt optimizer.
+	Optimize string `yaml:"optimize"`
 }
 
 // Instructions configures AGENTS.md-style instruction discovery.
@@ -225,6 +234,16 @@ type Agent struct {
 	CompactKeepRecent int `yaml:"compact_keep_recent"`
 	// ProviderRetries bounds transient-error retries per turn.
 	ProviderRetries int `yaml:"provider_retries"`
+	// PruneRatio is the context fill fraction at which old tool outputs are
+	// replaced by short stubs (cheaper than summarizing; 0 = compact_ratio).
+	PruneRatio float64 `yaml:"prune_ratio"`
+	// PruneProtectRatio is the share of the window whose newest tool output
+	// is never pruned.
+	PruneProtectRatio float64 `yaml:"prune_protect_ratio"`
+	// TaskMaxTurns bounds each sub-agent run of the task tool (0 = disabled).
+	TaskMaxTurns int `yaml:"task_max_turns"`
+	// OptimizeMinChars is the shortest prompt the optimizer rewrites.
+	OptimizeMinChars int `yaml:"optimize_min_chars"`
 }
 
 // Preset is one built-in provider from providers.yaml.
@@ -233,8 +252,11 @@ type Preset struct {
 	Kind string `yaml:"kind"`
 	// BaseURL is the API root.
 	BaseURL string `yaml:"base_url"`
-	// KeyEnv lists env vars / vault keys that may hold the API key.
+	// KeyEnv lists env vars that may hold the API key.
 	KeyEnv []string `yaml:"key_env"`
+	// VaultKey is the key's name in the edgevault vault, following the
+	// vault's KEY_<PROVIDER> convention ("" = derived from the name).
+	VaultKey string `yaml:"vault_key"`
 	// Local marks an endpoint on this machine/LAN (key optional, probed).
 	Local bool `yaml:"local"`
 	// DefaultModel is used when none is configured ("" = discover).
@@ -278,19 +300,22 @@ func (t Theme) Color(role string) string { return t.Colors[role] }
 
 // Brand is the fully-resolved brand.
 type Brand struct {
-	Identity      Identity     `yaml:"identity"`
-	EnvPrefix     string       `yaml:"env_prefix"`
-	Paths         Paths        `yaml:"paths"`
-	Splash        Splash       `yaml:"splash"`
-	UserAgent     string       `yaml:"user_agent"`
-	VaultContexts []string     `yaml:"vault_contexts"`
-	Defaults      Defaults     `yaml:"defaults"`
-	Prompts       PromptFiles  `yaml:"prompts"`
-	Instructions  Instructions `yaml:"instructions"`
-	Commands      SearchDirs   `yaml:"commands"`
-	Skills        Skills       `yaml:"skills"`
-	Tools         Tools        `yaml:"tools"`
-	Agent         Agent        `yaml:"agent"`
+	Identity      Identity `yaml:"identity"`
+	EnvPrefix     string   `yaml:"env_prefix"`
+	Paths         Paths    `yaml:"paths"`
+	Splash        Splash   `yaml:"splash"`
+	UserAgent     string   `yaml:"user_agent"`
+	VaultContexts []string `yaml:"vault_contexts"`
+	// VaultEnvFile is a dotenv file read for VAULT_URL/VAULT_TOKEN when they
+	// are not in the environment ("~/" = home; "" = environment only).
+	VaultEnvFile string       `yaml:"vault_env_file"`
+	Defaults     Defaults     `yaml:"defaults"`
+	Prompts      PromptFiles  `yaml:"prompts"`
+	Instructions Instructions `yaml:"instructions"`
+	Commands     SearchDirs   `yaml:"commands"`
+	Skills       Skills       `yaml:"skills"`
+	Tools        Tools        `yaml:"tools"`
+	Agent        Agent        `yaml:"agent"`
 
 	// Providers is the parsed providers.yaml.
 	Providers Providers `yaml:"-"`
@@ -303,6 +328,10 @@ type Brand struct {
 	InitPrompt    string `yaml:"-"`
 	CompactPrompt string `yaml:"-"`
 	SkillsPrompt  string `yaml:"-"`
+	// TaskPrompt and OptimizePrompt are the sub-agent and prompt-optimizer
+	// system prompts.
+	TaskPrompt     string `yaml:"-"`
+	OptimizePrompt string `yaml:"-"`
 	// Logo is the resolved splash wordmark.
 	Logo string `yaml:"-"`
 	// Dir is the runtime override folder ("" = embedded brand only).
@@ -581,6 +610,8 @@ func (b *Brand) finish() error {
 	load(&b.InitPrompt, b.Prompts.Init, "init")
 	load(&b.CompactPrompt, b.Prompts.Compact, "compact")
 	load(&b.SkillsPrompt, b.Prompts.Skills, "skills")
+	load(&b.TaskPrompt, b.Prompts.Task, "task")
+	load(&b.OptimizePrompt, b.Prompts.Optimize, "optimize")
 	if err != nil {
 		return err
 	}

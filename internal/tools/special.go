@@ -59,12 +59,19 @@ func (t *planTool) Execute(ctx context.Context, args json.RawMessage) Result {
 		}
 	}
 	t.e.SetPlan(a.Items)
-	var b strings.Builder
-	fmt.Fprintf(&b, "plan updated: %d items\n", len(a.Items))
-	for i, it := range a.Items {
-		fmt.Fprintf(&b, "  %d. [%s] %s\n", i+1, it.Status, it.Text)
+	// The model already holds the items in its own call; echoing them back
+	// would bill the whole plan again on every turn. Counts are enough.
+	counts := map[string]int{}
+	for _, it := range a.Items {
+		counts[it.Status]++
 	}
-	return Result{Status: StatusSuccess, Stdout: b.String()}
+	var parts []string
+	for _, st := range []string{"done", "in_progress", "pending", "failed"} {
+		if counts[st] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[st], st))
+		}
+	}
+	return Result{Status: StatusSuccess, Stdout: fmt.Sprintf("plan updated: %d items (%s)", len(a.Items), strings.Join(parts, ", "))}
 }
 
 // completeTool implements complete_goal(summary) — ends the loop and records

@@ -15,8 +15,10 @@ import (
 
 	"sutracoder/internal/agent"
 	"sutracoder/internal/config"
+	"sutracoder/internal/provider"
 	"sutracoder/internal/store"
 	"sutracoder/internal/tools"
+	"sutracoder/internal/vault"
 )
 
 // fakeLlama emulates a llama.cpp router: /v1/models with status+args, and a
@@ -92,7 +94,7 @@ func TestEndToEndLlamaRouterDiscoveryAndEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	a := New(cfg, nil, st, Options{SystemPrompt: "sys", Headless: true})
 	a.Submit("fix add")
@@ -294,7 +296,7 @@ func TestAutoTextToolModeFromTemplateCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	a := New(cfg, nil, st, Options{SystemPrompt: "sys", Headless: true})
 	a.Submit("fix add")
@@ -329,7 +331,7 @@ func TestStalePresetDefaultFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	a := New(cfg, nil, st, Options{SystemPrompt: "sys", Headless: true})
 	if err := a.connect(context.Background(), "opencode-go", ""); err != nil {
 		t.Fatal(err)
@@ -348,5 +350,46 @@ func TestStalePresetDefaultFallsBack(t *testing.T) {
 	}
 	if got := b.Status().Model; got != "private-model" {
 		t.Fatalf("configured model replaced: %q", got)
+	}
+}
+
+// TestLocateKeyUsesVaultListing checks that /providers-style lookups find a
+// remote provider's KEY_<PROVIDER> entry from the context listing alone
+// (no value fetched), and that a miss names the vault key and contexts.
+func TestLocateKeyUsesVaultListing(t *testing.T) {
+	cfg := isolatedConfig(t)
+	var valueGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/secrets/sutracoder":
+			_, _ = w.Write([]byte(`{"context":"sutracoder","keys":["KEY_GROQ"],"count":1}`))
+		case "/v1/secrets/default":
+			_, _ = w.Write([]byte(`{"context":"default","keys":[],"count":0}`))
+		default:
+			valueGets.Add(1)
+			http.Error(w, `{"detail":"Secret not found"}`, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("VAULT_URL", srv.URL)
+	t.Setenv("VAULT_TOKEN", "tok")
+	defer vault.SetDefault(vault.FromEnv())()
+	t.Setenv("GROQ_API_KEY", "")
+	t.Setenv("MISTRAL_API_KEY", "")
+	cfg.VaultContexts = []string{"sutracoder", "default"}
+	a := New(cfg, nil, nil, Options{SystemPrompt: "sys"})
+
+	groq, _ := provider.Preset("groq")
+	src, err := a.locateKey(context.Background(), groq, config.ProviderConfig{})
+	if err != nil || src.String() != "vault sutracoder/KEY_GROQ" {
+		t.Fatalf("locate groq = %s, %v", src, err)
+	}
+	mistral, _ := provider.Preset("mistral")
+	_, err = a.locateKey(context.Background(), mistral, config.ProviderConfig{})
+	if err == nil || !strings.Contains(err.Error(), "KEY_MISTRAL") || !strings.Contains(err.Error(), "sutracoder, default") {
+		t.Fatalf("missing key error = %v", err)
+	}
+	if valueGets.Load() != 0 {
+		t.Fatalf("locateKey fetched %d secret values; listings should suffice", valueGets.Load())
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,7 +114,7 @@ type Tool interface {
 // them concurrently and they never need approval.
 var readOnlyTools = map[string]bool{
 	"read_file": true, "grep_search": true, "ls_recursive": true, "glob": true,
-	"load_skill": true,
+	"load_skill": true, "task": true,
 }
 
 // IsReadOnly reports whether a tool is side-effect free.
@@ -160,6 +161,20 @@ type Engine struct {
 	tools       map[string]Tool
 	order       []string
 	checkpoints []checkpoint
+	// reads remembers what read_file already showed the model, so an
+	// identical re-read of an unchanged file is answered with a short note
+	// instead of the same content again.
+	reads map[string]readStamp
+	// readSavings counts output bytes those notes replaced.
+	readSavings int
+}
+
+// readStamp identifies one read_file window of one file version.
+type readStamp struct {
+	modTime    int64
+	size       int64
+	start, end int
+	bytes      int
 }
 
 // checkpoint records the original bytes of every file first touched since it
@@ -199,6 +214,21 @@ func NewEngine(root string) *Engine {
 	e.register(&shellTool{e})
 	e.register(&planTool{e})
 	e.register(&completeTool{e})
+	return e
+}
+
+// NewReadOnlyEngine builds an Engine with only the side-effect-free tools
+// (ls_recursive, glob, grep_search, read_file), for sub-agents.
+func NewReadOnlyEngine(root string, maxOutputBytes int) *Engine {
+	e := NewEngine(root)
+	e.tools, e.order = map[string]Tool{}, nil
+	if maxOutputBytes > 0 {
+		e.MaxOutputBytes = maxOutputBytes
+	}
+	e.register(&lsTool{e})
+	e.register(&globTool{e})
+	e.register(&grepTool{e})
+	e.register(&readTool{e})
 	return e
 }
 
@@ -270,6 +300,7 @@ func (e *Engine) Run(ctx context.Context, name string, args json.RawMessage) (re
 				Stderr: msg + "; choose a different approach or ask the user"}
 		}
 	}
+	args = coerceArgs(t.JSONSchema(), args)
 	start := time.Now()
 	defer func() {
 		if r := recover(); r != nil {
@@ -284,6 +315,54 @@ func (e *Engine) Run(ctx context.Context, name string, args json.RawMessage) (re
 		}
 	}()
 	return t.Execute(ctx, args)
+}
+
+// coerceArgs repairs the most common argument slip of small models —
+// booleans and numbers sent as strings ("true", "42") — against the tool's
+// schema, so the call succeeds instead of costing a retry turn. Anything it
+// cannot repair is returned unchanged for the tool to reject.
+func coerceArgs(schema map[string]any, args json.RawMessage) json.RawMessage {
+	props, _ := schema["properties"].(map[string]any)
+	if len(props) == 0 || !strings.Contains(string(args), `"`) {
+		return args
+	}
+	var m map[string]any
+	if json.Unmarshal(args, &m) != nil {
+		return args
+	}
+	changed := false
+	for k, v := range m {
+		str, isStr := v.(string)
+		prop, _ := props[k].(map[string]any)
+		if !isStr || prop == nil {
+			continue
+		}
+		str = strings.TrimSpace(str)
+		switch prop["type"] {
+		case "boolean":
+			switch strings.ToLower(str) {
+			case "true", "yes", "1":
+				m[k], changed = true, true
+			case "false", "no", "0", "":
+				m[k], changed = false, true
+			}
+		case "integer":
+			if n, err := strconv.Atoi(str); err == nil {
+				m[k], changed = n, true
+			} else if str == "" {
+				delete(m, k)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return args
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return args
+	}
+	return out
 }
 
 // needsApproval reports whether a call must be gated, and whether it is a
@@ -354,6 +433,48 @@ func (e *Engine) ResetSession() {
 	e.plan = nil
 	e.completed = false
 	e.summary = ""
+	e.reads = nil
+	e.readSavings = 0
+}
+
+// ForgetReads drops the read_file memory. The loop calls it whenever older
+// tool output leaves the model's view (pruning, compaction), so a re-read is
+// answered in full again.
+func (e *Engine) ForgetReads() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reads = nil
+}
+
+// ReadSavings returns the output bytes that skipped re-reads kept out of
+// the conversation this session.
+func (e *Engine) ReadSavings() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.readSavings
+}
+
+// seenRead reports whether the model already holds lines start..end of the
+// file version described by st, crediting the saving when it does.
+func (e *Engine) seenRead(abs string, mod, size int64, start, end int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.reads[abs]
+	if !ok || r.modTime != mod || r.size != size || start < r.start || end > r.end {
+		return false
+	}
+	e.readSavings += r.bytes
+	return true
+}
+
+// rememberRead records a complete read_file window of a file version.
+func (e *Engine) rememberRead(abs string, mod, size int64, start, end, n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.reads == nil {
+		e.reads = map[string]readStamp{}
+	}
+	e.reads[abs] = readStamp{modTime: mod, size: size, start: start, end: end, bytes: n}
 }
 
 // Checkpoint opens a new undo point labelled with the user's input. File
@@ -372,6 +493,8 @@ func (e *Engine) Checkpoint(label string) {
 func (e *Engine) recordOriginal(abs string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Coarse mtimes could hide this change from the re-read check.
+	delete(e.reads, abs)
 	if len(e.checkpoints) == 0 {
 		return
 	}

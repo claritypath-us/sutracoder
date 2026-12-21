@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 )
 
 // FakeProvider is a scripted Provider for headless golden-loop tests. It
@@ -25,6 +26,8 @@ type FakeProvider struct {
 	Requests []Request
 	// calls counts Complete invocations.
 	calls int
+	// mu makes Complete safe for parallel callers (sub-agents).
+	mu sync.Mutex
 }
 
 // Name implements Provider.
@@ -40,32 +43,36 @@ func (f *FakeProvider) Complete(ctx context.Context, req Request, onDelta func(E
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	f.mu.Lock()
 	f.Requests = append(f.Requests, req)
 	idx := f.calls
 	f.calls++
-	if err, ok := f.Errs[idx]; ok && err != nil {
+	err, hasErr := f.Errs[idx]
+	n := len(f.Responses)
+	var resp *Response
+	if n > 0 {
+		resp = f.Responses[min(idx, n-1)]
+	}
+	f.mu.Unlock()
+	if hasErr && err != nil {
 		return nil, err
 	}
-	if len(f.Responses) == 0 {
+	if n == 0 {
 		return nil, fmt.Errorf("fake provider: no scripted responses")
 	}
-	if idx >= len(f.Responses) {
-		idx = len(f.Responses) - 1
-	}
-	resp := f.Responses[idx]
 	if resp == nil {
 		return nil, fmt.Errorf("fake provider: nil response at index %d", idx)
 	}
 	if onDelta != nil {
 		// Stream reasoning first (if any), then content, mirroring how real
 		// backends emit chain-of-thought ahead of the visible answer.
-		for _, r := range []rune(resp.Message.Reasoning) {
+		for _, r := range resp.Message.Reasoning {
 			if err := onDelta(Event{Type: EventReasoningDelta, Text: string(r)}); err != nil {
 				return nil, err
 			}
 		}
 		if resp.Message.Content != "" {
-			for _, r := range []rune(resp.Message.Content) {
+			for _, r := range resp.Message.Content {
 				if err := onDelta(Event{Type: EventTextDelta, Text: string(r)}); err != nil {
 					return nil, err
 				}

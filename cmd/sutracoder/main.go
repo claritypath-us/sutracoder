@@ -308,9 +308,16 @@ func drain(c *app.App, quiet bool) bool {
 		case agent.EventApproval:
 			// Headless apps never prompt; this is defensive.
 			ev.Approval.Reply <- agent.Deny
+		case agent.EventPrompt:
+			ev.Prompt.Reply <- agent.PromptReply{}
 		case agent.EventRunEnd:
 			if midLine {
 				fmt.Println()
+			}
+			if !quiet {
+				if line := usageLine(c.Status()); line != "" {
+					fmt.Fprintln(os.Stderr, line)
+				}
 			}
 			var lim agent.ErrLimit
 			if ev.Err != nil && !errors.As(ev.Err, &lim) {
@@ -320,6 +327,35 @@ func drain(c *app.App, quiet bool) bool {
 		}
 	}
 	return ok
+}
+
+// usageLine summarizes a session's token use for stderr ("" before any
+// provider call): input with cache share, output, savings, and cost.
+func usageLine(s app.Status) string {
+	u := s.Usage
+	if u.PromptTokens+u.CompletionTokens == 0 {
+		return ""
+	}
+	line := "tokens: in " + kTok(u.PromptTokens)
+	if u.CacheReadTokens > 0 && u.PromptTokens > 0 {
+		line += fmt.Sprintf(" (%d%% cached)", u.CacheReadTokens*100/u.PromptTokens)
+	}
+	line += " · out " + kTok(u.CompletionTokens)
+	if s.SavedTokens > 0 {
+		line += " · saved ~" + kTok(s.SavedTokens)
+	}
+	if s.Priced {
+		line += fmt.Sprintf(" · ≈ $%.4f", s.CostUSD)
+	}
+	return line
+}
+
+// kTok renders a token count compactly (12.3k).
+func kTok(n int) string {
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d", n)
 }
 
 // failureDetail picks the most useful one-line reason for a failed tool:

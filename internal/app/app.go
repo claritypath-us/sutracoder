@@ -18,6 +18,7 @@ import (
 	"sutracoder/internal/branding"
 	"sutracoder/internal/catalog"
 	"sutracoder/internal/config"
+	"sutracoder/internal/credentials"
 	"sutracoder/internal/provider"
 	"sutracoder/internal/skills"
 	"sutracoder/internal/store"
@@ -37,6 +38,11 @@ type Status struct {
 	Usage         provider.Usage
 	ContextTokens int
 	ContextLimit  int
+	// SavedTokens estimates prompt tokens kept out of the context by
+	// pruning, compaction, skipped re-reads and the prompt optimizer.
+	SavedTokens int
+	// Queued counts goals waiting in /queue.
+	Queued int
 	// CostUSD is the session's estimated spend (0 when prices are unknown).
 	CostUSD float64
 	// Priced reports whether CostUSD is backed by catalog prices.
@@ -87,6 +93,15 @@ type App struct {
 	sessionAllow map[string]bool
 	// shellContext accumulates !command output to attach to the next message.
 	shellContext []string
+	// creds holds API keys saved from the /connect prompt.
+	creds *credentials.Store
+	// queue holds goals that run one after another (/queue); queuePaused
+	// stops it after a failed or stopped run.
+	queue       []string
+	queuePaused bool
+	// optSaved and optUsage account for the prompt optimizer.
+	optSaved int
+	optUsage provider.Usage
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -123,9 +138,17 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, opts Options) *Ap
 		startupProvider: cfg.Provider,
 		sessionAllow:    map[string]bool{},
 	}
+	credPath := ""
+	if cfg.DataDir != "" {
+		credPath = cfg.CredentialsPath()
+	}
+	a.creds = credentials.New(credPath)
 	engine.Approver = a.approve
 	if branding.Current().Skills.Enabled {
 		engine.Register(&skills.Tool{List: a.Skills})
+	}
+	if taskMaxTurns() > 0 {
+		engine.Register(&tools.TaskTool{Run: a.runTask})
 	}
 	return a
 }
@@ -245,21 +268,31 @@ func (a *App) Status() Status {
 	s := Status{
 		Provider: a.cfg.Provider, Model: a.cfg.Model, Mode: a.cfg.Mode, Workspace: a.engine.Root,
 		Connected: a.prov != nil, Running: a.running, ContextLimit: a.limits.ContextLimit,
+		SavedTokens: a.optSaved, Queued: len(a.queue),
 	}
 	loop, info, has := a.loop, a.modelInfo, a.hasInfo
 	a.mu.Unlock()
 	if loop != nil {
 		st := loop.Stats()
 		s.SessionID, s.Turn, s.Usage, s.ContextTokens = loop.SessionID(), st.Turn, st.Usage, st.ContextTokens
+		s.SavedTokens += st.SavedTokens
 		if s.ContextLimit == 0 {
 			s.ContextLimit = st.ContextLimit
 		}
 	}
+	s.Usage = s.Usage.Add(a.optUsageSnapshot())
 	if has && (info.Cost.Input > 0 || info.Cost.Output > 0) {
 		s.Priced = true
 		s.CostUSD = info.CostUSD(s.Usage.PromptTokens, s.Usage.CompletionTokens, s.Usage.CacheReadTokens, s.Usage.CacheWriteTokens)
 	}
 	return s
+}
+
+// optUsageSnapshot returns the prompt optimizer's usage for this session.
+func (a *App) optUsageSnapshot() provider.Usage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.optUsage
 }
 
 func (a *App) currentLoop() *agent.Loop {
@@ -283,34 +316,39 @@ func (a *App) Submit(text string) {
 		a.runShell(strings.TrimSpace(text[1:]))
 		return
 	}
-	message := a.expandMentions(text)
-
 	a.mu.Lock()
 	if a.running {
 		loop := a.loop
 		a.mu.Unlock()
 		if loop != nil {
-			loop.Inject(message)
-			a.notify("↳ queued — delivered at the next step")
+			loop.Inject(a.expandMentions(text))
+			a.notify("↳ steering: delivered at the next step (use /queue to run it afterwards instead)")
 		} else {
 			a.notify("still connecting — wait a moment, or /stop")
 		}
 		return
 	}
-	if len(a.shellContext) > 0 {
-		message = strings.Join(a.shellContext, "\n") + "\n\n" + message
-		a.shellContext = nil
-	}
+	shellCtx := a.shellContext
+	a.shellContext = nil
 	loop := a.loop
 	a.mu.Unlock()
 
+	// prepare optimizes the typed text (when enabled), then attaches
+	// @mentions and pending !command output, which are never rewritten.
+	prepare := func(ctx context.Context) string {
+		message := a.expandMentions(a.optimizePrompt(ctx, text))
+		if len(shellCtx) > 0 {
+			message = strings.Join(shellCtx, "\n") + "\n\n" + message
+		}
+		return message
+	}
 	a.engine.Checkpoint(firstLine(text, 60))
 	if loop != nil && loop.Active() {
 		a.runBackground(func(ctx context.Context) error {
 			if err := a.ensureConnected(ctx); err != nil {
 				return err
 			}
-			return loop.Continue(ctx, message)
+			return loop.Continue(ctx, prepare(ctx))
 		})
 		return
 	}
@@ -318,6 +356,7 @@ func (a *App) Submit(text string) {
 		if err := a.ensureConnected(ctx); err != nil {
 			return err
 		}
+		message := prepare(ctx)
 		return a.newLoop().Start(ctx, a.systemPrompt(), message)
 	})
 }
@@ -448,6 +487,7 @@ func (a *App) runBackground(fn func(ctx context.Context) error) bool {
 			a.log.Warn("run ended", "err", err)
 		}
 		a.emit(agent.Event{Kind: agent.EventRunEnd, Err: err})
+		a.afterRun(err)
 	}()
 	return true
 }

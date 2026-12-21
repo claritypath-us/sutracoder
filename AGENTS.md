@@ -14,7 +14,7 @@ This project does **not** follow the codebox Python/FastAPI backend defaults.
 
 ## Secrets
 
-- API keys come from the provider's env vars first (local providers: env only), then the webenv vault: `GET $VAULT_URL/v1/secrets/<context>/<KEY>` with `Bearer $VAULT_TOKEN`, trying contexts `sutracoder` then `default` (config `vault_contexts`; always explicit, no implicit fallback). `VAULT_URL`/`VAULT_TOKEN` come from env or `~/docker/stack/.env`. Config `api_key` / header values are references (`env:NAME`, `vault:ctx/KEY`), never literal secrets. Never hardcode, log, or commit keys.
+- API keys come from the provider's env vars first, then a key the user typed at the `/connect` prompt (saved by `internal/credentials` to `<data dir>/credentials.json`, mode 0600, never to `config.toml`; local providers stop here), then the edgevault vault (read-only v2 API, so typed keys cannot go there): the key is named `KEY_<PROVIDER>` (preset `vault_key` overrides; env names tried after as legacy), each context is listed once (`GET $VAULT_URL/v1/secrets/<context>`, `Bearer $VAULT_TOKEN`) and a value fetched only for a listed key; 401 stops all lookups, 403 skips the context. Contexts tried: `sutracoder` then `default` (config `vault_contexts`; always explicit, no implicit fallback). `VAULT_URL`/`VAULT_TOKEN` come from env or `~/docker/stack/.env`. Config `api_key` / header values are references (`env:NAME`, `vault:ctx/KEY`), never literal secrets. Never hardcode, log, or commit keys.
 
 ## Scope
 

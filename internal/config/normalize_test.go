@@ -7,7 +7,7 @@ import (
 )
 
 func TestNormalizeProviderAliases(t *testing.T) {
-	for in, want := range map[string]string{"marga": ProviderMarg, "llama.cpp": ProviderLlamaCPP, " DeepInfra ": "deepinfra", "claude": ProviderAnthropic} {
+	for in, want := range map[string]string{"marga": "marg", "llama.cpp": ProviderLlamaCPP, " DeepInfra ": "deepinfra", "claude": ProviderAnthropic} {
 		if got := NormalizeProvider(in); got != want {
 			t.Errorf("NormalizeProvider(%q) = %q, want %q", in, got, want)
 		}

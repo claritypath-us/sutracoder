@@ -20,6 +20,9 @@ Features:
   - streaming markdown, collapsible reasoning and tool output, colored diffs
   - plan sidebar and inline approvals
   - live status bar showing context %, cost and mode
+- **Token-frugal by design:** old tool output is pruned before anything is summarized, unchanged files are never re-sent, shell output is cleaned of escape codes and repeats, Anthropic prompt caching uses all four breakpoints, and an optional prompt optimizer (`/optimize`) rewrites long prompts. `/cost` and the status bar show the tokens saved.
+- **Goals and multi-tasking:** `/queue` runs goals one after another, `/goal` and `/plan` show progress, and the `task` tool hands research to read-only sub-agents so only their answers enter the main context.
+- **Provider picker:** `/connect` lists providers, asks for a missing API key, checks it, and saves it (owner-only file).
 - **Headless mode:** `sutracoder -p "…"` for scripts and pipes.
 - **Sessions:** stored in SQLite, with `--continue`/`--resume`, `/undo` of file edits, `/compact`, `/export`.
 - **Project instructions:** `AGENTS.md` / `CLAUDE.md` are discovered automatically.
@@ -58,7 +61,7 @@ in `~/.local/share/sutracoder/state.json`.
 
 | Input | Action |
 |-------|--------|
-| text + `Enter` | start a goal or continue the session; while a run is in flight, the text is queued for the next turn |
+| text + `Enter` | start a goal or continue the session; while a run is in flight, the text steers it at the next turn |
 | `Alt+Enter` / `Ctrl+J` | newline |
 | `/cmd …` | slash command (`Tab` completes) |
 | `@path` | attach a file or directory listing (`Tab` completes) |
@@ -77,6 +80,7 @@ in `~/.local/share/sutracoder/state.json`.
 | `Ctrl+L` | clear the screen (the session is kept) |
 | `PgUp` / `PgDn`, `Shift+↑/↓`, `Ctrl+Home/End` | scroll |
 | `y` / `a` / `n` | approve once / always for this session / deny |
+| in pickers | type to filter, `↑`/`↓` choose, `Enter` select, `Esc` cancel |
 
 ### Slash commands
 
@@ -84,19 +88,22 @@ in `~/.local/share/sutracoder/state.json`.
 |---------|--------|
 | `/help` | commands and keys |
 | `/status` | provider, model, context, cost, session |
-| `/connect [prov[/model]]` (`/provider`) | connect or switch provider |
+| `/connect [prov[/model]]` (`/provider`, `/login`) | with no argument, pick a provider from a list; asks for a missing API key and saves it |
 | `/providers` | list providers and whether each key resolves |
-| `/model [id \| prov/id]` | show or switch the model |
+| `/model [id \| prov/id]` | pick (no argument) or switch the model |
 | `/models [filter \| refresh]` | list served models (`refresh` re-downloads the models.dev catalog) |
 | `/toolmode [native\|text]` | choose the tool-calling protocol |
 | `/mode [autonomous\|supervised]` | choose the approval mode |
-| `/auth` | check that the credential resolves (it is never printed) |
+| `/auth [set\|remove] [prov]` (`/logout`) | check, enter or delete a key (never printed) |
 | `/new`, `/clear` | start a fresh session (`/clear` also wipes the screen) |
 | `/sessions`, `/resume <id>`, `/continue` | session history |
 | `/retry` | re-run the last message |
+| `/queue [goal\|run\|clear\|drop n]` | run goals one after another |
+| `/goal`, `/plan` | current goal, plan and queue / the checklist |
 | `/undo` | revert file edits from the last message |
 | `/compact` | summarize older history to free up context |
-| `/cost` | token usage and estimated spend |
+| `/cost` (`/tokens`) | token usage, cache hit rate, tokens saved, estimated spend |
+| `/optimize [on\|off]` | rewrite long prompts into fewer tokens before sending |
 | `/diff [path]` | `git diff` of the workspace |
 | `/export [file]` | write the transcript to markdown |
 | `/init` | analyze the repo and write `AGENTS.md` |
@@ -185,15 +192,24 @@ models.dev catalog (`~/.cache/opencode/models.json` or
 
 Keys are resolved in this order, and are never logged or printed:
 
-1. The environment variable(s) listed for the provider. Local providers check
-   only the environment.
-2. The webenv vault: `GET $VAULT_URL/v1/secrets/<context>/<KEY>` with
-   `Bearer $VAULT_TOKEN`, trying each context in `vault_contexts` (default
-   `["sutracoder", "default"]`) in order.
+1. The environment variable(s) listed for the provider.
+2. A key saved from the `/connect` prompt (or `/auth set`) in
+   `~/.local/share/sutracoder/credentials.json`, mode 0600. Local providers stop
+   here.
+3. The edgevault vault (v2 API, `Bearer $VAULT_TOKEN`), trying each context in
+   `vault_contexts` (default `["sutracoder", "default"]`) in order. The key is
+   named `KEY_<PROVIDER>` (`KEY_OPENAI`, `KEY_DEEP_INFRA`; a preset's
+   `vault_key` overrides it). Each context is listed once, and a value is
+   fetched only for a key that is there.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment or
      `~/docker/stack/.env`.
-   - A vault outage is detected once. After that, sutracoder fails fast instead
-     of hanging.
+   - A vault outage or a rejected token (HTTP 401) is detected once. After
+     that, sutracoder fails fast instead of hanging. A context the token may
+     not read (HTTP 403) is skipped.
+
+When no key resolves, `/connect` (or your first message) asks for one in a
+masked input. The key is checked against the provider and saved only if it's
+accepted. It never goes into `config.toml`.
 
 The `api_key` and header values in the config accept secret references:
 `env:NAME`, `$NAME`, `vault:context/KEY`, or `vault:KEY` (which tries the

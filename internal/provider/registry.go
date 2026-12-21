@@ -2,6 +2,7 @@ package provider
 
 import (
 	"sort"
+	"strings"
 
 	"sutracoder/internal/branding"
 )
@@ -30,8 +31,10 @@ type Spec struct {
 	Kind string
 	// BaseURL is the API root.
 	BaseURL string
-	// KeyEnv lists env vars (and vault keys) that may hold the API key.
+	// KeyEnv lists env vars that may hold the API key.
 	KeyEnv []string
+	// VaultKey is the key's edgevault name ("" = KEY_<NAME>, see VaultKeys).
+	VaultKey string
 	// Local marks endpoints on this machine/LAN: the key is optional and a
 	// reachability probe runs before connecting.
 	Local bool
@@ -78,6 +81,7 @@ func Preset(name string) (Spec, bool) {
 		Kind:          kind,
 		BaseURL:       p.BaseURL,
 		KeyEnv:        append([]string(nil), p.KeyEnv...),
+		VaultKey:      p.VaultKey,
 		Local:         p.Local,
 		DefaultModel:  p.DefaultModel,
 		CatalogID:     p.CatalogID,
@@ -98,6 +102,24 @@ func PresetNames() []string {
 		out = append(out, n)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// VaultKeys returns the names to look for in the vault, in order: the
+// edgevault-convention name (VaultKey, else KEY_<NAME> with dashes and dots
+// as underscores, e.g. opencode-go → KEY_OPENCODE_GO), then the env var
+// names, which older vault entries used.
+func (s Spec) VaultKeys() []string {
+	primary := s.VaultKey
+	if primary == "" && s.Name != "" {
+		primary = "KEY_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(s.Name))
+	}
+	out := []string{primary}
+	for _, k := range s.KeyEnv {
+		if k != "" && k != primary {
+			out = append(out, k)
+		}
+	}
 	return out
 }
 

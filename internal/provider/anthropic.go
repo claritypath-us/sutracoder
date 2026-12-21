@@ -206,9 +206,13 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req Request, onDelta f
 		body.Tools = append(body.Tools, anthropicTool{Name: s.Name, Description: s.Description, InputSchema: s.JSONSchema})
 	}
 	if !p.cfg.DisableCache {
-		// Three breakpoints: tools+system (stable prefix) and the newest
-		// message, so each turn re-reads the whole prior conversation from
-		// cache — the single largest PAYG saving for agent loops.
+		// Up to four breakpoints (the API maximum): tools and system (the
+		// stable prefix), the newest message (written this turn, read next
+		// turn), and the previous user turn. The cache only looks back ~20
+		// content blocks from a breakpoint, so after a wide parallel tool
+		// batch the newest breakpoint alone can miss last turn's entry;
+		// the extra one keeps the whole prior conversation a cache hit —
+		// the single largest PAYG saving for agent loops.
 		if n := len(body.Tools); n > 0 {
 			body.Tools[n-1].CacheControl = ephemeral
 		}
@@ -219,6 +223,16 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req Request, onDelta f
 			last := &body.Messages[n-1]
 			if k := len(last.Content); k > 0 {
 				last.Content[k-1].CacheControl = ephemeral
+			}
+			for i := n - 2; i >= 0; i-- {
+				m := &body.Messages[i]
+				if m.Role != "user" {
+					continue
+				}
+				if k := len(m.Content); k > 0 {
+					m.Content[k-1].CacheControl = ephemeral
+				}
+				break
 			}
 		}
 	}

@@ -101,17 +101,18 @@ line. In summary:
 |---|---|---|
 | `identity` | `name`, `display_name`, `binary`, `tagline`, `description`, `author`, `homepage` | How the product names itself. `name` must be lower-case (`a-z 0-9 . _ -`). An empty `display_name` capitalises `name`. |
 | `env_prefix` | | Prefix of every env override (`<PREFIX>_PROVIDER`, …). Empty means upper-case `name`. |
-| `paths` | `config_dir`, `config_file`, `data_dir`, `project_dir`, `db_file`, `log_file`, `temp_prefix`, `export_prefix` | Folder names under `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`, the per-project folder, and file names. |
+| `paths` | `config_dir`, `config_file`, `data_dir`, `project_dir`, `db_file`, `log_file`, `temp_prefix`, `export_prefix`, `credentials_file` | Folder names under `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`, the per-project folder, and file names. `credentials_file` (in the data dir, mode 0600) holds keys typed at the `/connect` prompt. |
 | `splash` | `logo`, `logo_file`, `show_version`, `credit`, `lines`, `placeholder`, `prompt`, `starting` | The opening screen: the wordmark (inline, or a file in the brand folder), the version, the credit line (empty hides it), extra lines, the input placeholder, the prompt marker, and the status text shown before anything connects. |
 | `user_agent` | | User-Agent for catalog downloads. |
-| `vault_contexts` | | Default webenv vault contexts searched for keys. |
-| `defaults` | `mode`, `max_turns`, `max_tokens_budget`, `max_tool_output_bytes`, `shell_timeout_sec`, `context_limit`, `max_output_tokens`, `temperature`, `show_thinking`, `shell`, `instructions` | The defaults the user's `config.toml` starts from. The user's file, env vars and flags still win. |
-| `prompts` | `system`, `init`, `compact`, `skills` | Paths of the prompt files. |
+| `vault_contexts` | | Default edgevault vault contexts searched for keys. |
+| `vault_env_file` | | Dotenv file read for `VAULT_URL` / `VAULT_TOKEN` when they are not exported (stock `~/docker/stack/.env`; `""` = environment only). |
+| `defaults` | `mode`, `max_turns`, `max_tokens_budget`, `max_tool_output_bytes`, `shell_timeout_sec`, `context_limit`, `max_output_tokens`, `temperature`, `show_thinking`, `shell`, `instructions`, `optimize_prompts` | The defaults the user's `config.toml` starts from. The user's file, env vars and flags still win. |
+| `prompts` | `system`, `init`, `compact`, `skills`, `task`, `optimize` | Paths of the prompt files (`task` = read-only sub-agent, `optimize` = prompt optimizer). |
 | `instructions` | `file_names`, `global_file`, `max_file_bytes`, `max_total_bytes`, `max_mention_bytes` | Which per-directory instruction files are read (`AGENTS.md`, then `CLAUDE.md`), the global one, and size caps. |
 | `commands` | `bundled`, `project_dirs`, `global_dirs` | Where markdown slash commands come from. |
 | `skills` | `enabled`, `bundled`, `project_dirs`, `global_dirs`, `allow`, `deny`, `max_bytes` | The skills feature ([below](#skills)). |
 | `tools` | `read_default_lines`, `grep_max_results`, `glob_max_results`, `ls_max_entries`, `max_checkpoints`, `skip_dirs`, `shell_confirm_patterns` | Tool output caps, the folders searches skip, and extra shell commands that always need confirmation. |
-| `agent` | `compact_ratio`, `compact_keep_recent`, `provider_retries` | When history is compacted and how often transient errors are retried. |
+| `agent` | `compact_ratio`, `compact_keep_recent`, `provider_retries`, `prune_ratio`, `prune_protect_ratio`, `task_max_turns`, `optimize_min_chars` | When old tool output is pruned and history compacted, how often transient errors are retried, the sub-agent turn limit (0 removes the `task` tool), and the shortest prompt the optimizer rewrites. |
 
 The user config stays TOML (`config.toml`); `brand.yaml` sets its defaults.
 
@@ -125,7 +126,8 @@ presets:
   corp:
     kind: openai             # openai | anthropic (wire protocol)
     base_url: https://llm.corp.example/v1
-    key_env: [CORP_LLM_KEY]  # env vars / vault keys holding the key
+    key_env: [CORP_LLM_KEY]  # env vars holding the key (also tried as vault keys)
+    vault_key: KEY_CORP      # vault key name; default KEY_<NAME upper-cased>
     default_model: corp-coder-large
     local: false             # true: key optional, endpoint probed first
     catalog_id: ""           # models.dev id when it differs from the name
@@ -215,6 +217,6 @@ never see them, and leaving them alone keeps rebases onto upstream clean.
 - The tool protocol and built-in tool set (beyond the tool limits above).
 - The built-in list of dangerous shell commands. `shell_confirm_patterns` can
   add patterns but can't remove any.
-- The secret-resolution rules: keys still come from env vars and the webenv
+- The secret-resolution rules: keys still come from env vars and the edgevault
   vault, never from brand files. Don't put secrets in a brand folder. Header
   values in presets are references (`env:NAME`, `vault:ctx/KEY`).

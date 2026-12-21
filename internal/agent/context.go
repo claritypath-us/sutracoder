@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"sutracoder/internal/branding"
 	"sutracoder/internal/provider"
+	"sutracoder/internal/store"
+	"sutracoder/internal/tools"
 )
 
 // contextFillRatio is the fraction of the context window at which
@@ -49,13 +52,28 @@ func (l *Loop) currentTokens() int {
 	return measured + estimateTokens(l.messages[base:])
 }
 
-// manageContext keeps the prompt within the model's window. When the size
-// exceeds contextFillRatio of the limit (or force is set), the oldest
-// messages are replaced by a single summary. The split point is moved to a
-// user/assistant boundary so a tool result is never separated from the
-// assistant call that produced it. Summarization failures degrade to dropping
-// the oldest messages so the loop never stalls on windowing.
-func (l *Loop) manageContext(ctx context.Context, force bool) error {
+// pruneRatio is the context fill fraction at which old tool outputs are
+// stubbed out (brand.yaml agent.prune_ratio; never above compact ratio).
+func pruneRatio() float64 {
+	r := branding.Current().Agent.PruneRatio
+	if r <= 0 || r >= 1 || r > contextFillRatio() {
+		return contextFillRatio()
+	}
+	return r
+}
+
+// pruneProtectRatio is the share of the window whose newest tool output is
+// kept verbatim (brand.yaml agent.prune_protect_ratio).
+func pruneProtectRatio() float64 {
+	if r := branding.Current().Agent.PruneProtectRatio; r > 0 && r < 1 {
+		return r
+	}
+	return 0.25
+}
+
+// promptBudget is the part of the window available to the prompt: the
+// context limit minus room reserved for the completion.
+func (l *Loop) promptBudget() int {
 	l.mu.Lock()
 	limit := l.contextLimitLocked()
 	reserve := l.limits.MaxOutput
@@ -63,7 +81,32 @@ func (l *Loop) manageContext(ctx context.Context, force bool) error {
 	if reserve <= 0 {
 		reserve = 8192
 	}
-	threshold := int(float64(limit-min(reserve, limit/2)) * contextFillRatio())
+	return limit - min(reserve, limit/2)
+}
+
+// manageContext keeps the prompt within the model's window in two stages,
+// cheapest first:
+//
+//  1. Prune: once the prompt passes pruneRatio of the budget, old tool
+//     outputs (and the bulky arguments of old write/edit calls) are replaced
+//     by one-line stubs. No model call is needed, and the newest outputs stay
+//     verbatim, so this usually frees enough room on its own.
+//  2. Compact: if the prompt still passes contextFillRatio (or force is set),
+//     the oldest messages are replaced by a provider-written summary. The
+//     split point lands on a user/assistant boundary so a tool result is
+//     never separated from its call. A failed summary degrades to dropping
+//     the oldest messages so the loop never stalls on windowing.
+//
+// Both stages rewrite history only when a threshold is crossed, so the
+// prompt prefix stays byte-stable (and provider-cacheable) between them.
+func (l *Loop) manageContext(ctx context.Context, force bool) error {
+	budget := l.promptBudget()
+	if !force && l.currentTokens() > int(float64(budget)*pruneRatio()) {
+		if saved := l.pruneToolOutputs(int(float64(budget) * pruneProtectRatio())); saved > 0 {
+			l.emit(Event{Kind: EventCompacted, Text: fmt.Sprintf("pruned old tool output (~%s tokens freed)", fmtTokens(saved))})
+		}
+	}
+	threshold := int(float64(budget) * contextFillRatio())
 	if !force && l.currentTokens() <= threshold {
 		return nil
 	}
@@ -76,14 +119,17 @@ func (l *Loop) manageContext(ctx context.Context, force bool) error {
 	}
 	older := l.messages[1:midEnd]
 	l.emitState(StateCompacting)
+	before := estimateTokens(l.messages)
 	summary, err := l.summarize(ctx, older)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		l.log.Warn("summarization failed; dropping oldest turns instead", "err", err)
-		l.messages = append([]provider.Message{l.messages[0]}, l.messages[midEnd:]...)
-		l.resetMeasurement()
+		tail := l.messages[midEnd:]
+		l.messages = append([]provider.Message{l.messages[0]}, tail...)
+		l.afterRewrite(before)
+		l.persistCompaction(nil, tail)
 		l.emit(Event{Kind: EventCompacted, Text: fmt.Sprintf("dropped %d old messages (summary failed: %v)", midEnd-1, err)})
 		return nil
 	}
@@ -91,11 +137,167 @@ func (l *Loop) manageContext(ctx context.Context, force bool) error {
 		Role:    provider.RoleUser,
 		Content: "<context_summary>\n" + summary + "\n</context_summary>\n(Earlier conversation was compacted into the summary above; the most recent turns follow. Continue the task.)",
 	}
-	l.messages = append([]provider.Message{l.messages[0], summaryMsg}, l.messages[midEnd:]...)
-	l.resetMeasurement()
-	l.persistMessage(summaryMsg, nil)
+	tail := l.messages[midEnd:]
+	l.messages = append([]provider.Message{l.messages[0], summaryMsg}, tail...)
+	l.afterRewrite(before)
+	l.persistCompaction(&summaryMsg, tail)
 	l.emit(Event{Kind: EventCompacted, Text: fmt.Sprintf("compacted %d messages into a summary", midEnd-1)})
 	return nil
+}
+
+// afterRewrite updates accounting after history was summarized or dropped:
+// the provider-measured size is stale, files read earlier are no longer
+// visible to the model, and the saving is credited.
+func (l *Loop) afterRewrite(before int) {
+	l.resetMeasurement()
+	l.engine.ForgetReads()
+	if saved := before - estimateTokens(l.messages); saved > 0 {
+		l.mu.Lock()
+		l.savedTokens += saved
+		l.mu.Unlock()
+	}
+}
+
+// prunedMarker starts every stub that replaced an old tool output.
+const prunedMarker = "[pruned]"
+
+// pruneMinBytes is the smallest output worth replacing with a stub.
+const pruneMinBytes = 600
+
+// pruneExempt tools carry distilled content that is costly to recreate.
+var pruneExempt = map[string]bool{"load_skill": true, "task": true, "update_plan": true}
+
+// pruneToolOutputs replaces tool outputs older than the newest protect
+// tokens with one-line stubs, and shrinks the bulky arguments of old
+// write_file/edit_file calls the same way. The status line of each result is
+// kept so the model still knows what succeeded. It returns the estimated
+// tokens freed.
+func (l *Loop) pruneToolOutputs(protect int) int {
+	seen, saved := 0, 0
+	for i := len(l.messages) - 1; i > 0; i-- {
+		m := &l.messages[i]
+		switch m.Role {
+		case provider.RoleTool:
+			size := len(m.Content) / 4
+			if seen < protect {
+				seen += size
+				continue
+			}
+			if pruneExempt[m.Name] || len(m.Content) < pruneMinBytes || strings.Contains(m.Content, prunedMarker) {
+				continue
+			}
+			status, _, _ := strings.Cut(m.Content, "\n")
+			stub := fmt.Sprintf("%s\n%s %s output (%d lines) removed to save context; run the tool again if you still need it.\n",
+				status, prunedMarker, m.Name, strings.Count(m.Content, "\n"))
+			saved += (len(m.Content) - len(stub)) / 4
+			m.Content = stub
+		case provider.RoleAssistant:
+			if seen < protect {
+				continue
+			}
+			for k := range m.ToolCalls {
+				saved += shrinkCallArgs(&m.ToolCalls[k])
+			}
+		}
+	}
+	if saved > 0 {
+		l.mu.Lock()
+		l.savedTokens += saved
+		if l.contextTokens > saved {
+			l.contextTokens -= saved
+		}
+		l.mu.Unlock()
+		l.engine.ForgetReads()
+	}
+	return saved
+}
+
+// bulkyArgs names the argument fields of mutating tools that can be large.
+var bulkyArgs = map[string][]string{
+	"write_file": {"content"},
+	"edit_file":  {"search_block", "replace_block"},
+}
+
+// shrinkCallArgs replaces large string arguments of an old write/edit call
+// with a size note, keeping the JSON valid. It returns the tokens freed.
+func shrinkCallArgs(tc *provider.ToolCall) int {
+	fields, ok := bulkyArgs[tc.Name]
+	if !ok || len(tc.Arguments) < pruneMinBytes {
+		return 0
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(tc.Arguments), &args) != nil {
+		return 0
+	}
+	changed := false
+	for _, f := range fields {
+		if v, ok := args[f].(string); ok && len(v) > pruneMinBytes/2 {
+			args[f] = fmt.Sprintf("%s %d bytes, %d lines", prunedMarker, len(v), strings.Count(v, "\n")+1)
+			changed = true
+		}
+	}
+	if !changed {
+		return 0
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return 0
+	}
+	saved := (len(tc.Arguments) - len(b)) / 4
+	tc.Arguments = string(b)
+	return max(saved, 0)
+}
+
+// compactionMarker tags the stored summary turn so resume rebuilds the
+// compacted conversation instead of the full original history.
+const compactionMarker = "context_compaction"
+
+// persistCompaction records a compaction in the store: the summary (nil when
+// the oldest turns were simply dropped) tagged with compactionMarker, then a
+// copy of the kept tail. Replayed rows carry idx -1 so their usage is not
+// counted twice. On resume, rebuildMessages restarts the conversation at the
+// marker, reproducing exactly what the model saw.
+func (l *Loop) persistCompaction(summary *provider.Message, tail []provider.Message) {
+	id := l.SessionID()
+	if l.store == nil || id == "" {
+		return
+	}
+	content := ""
+	if summary != nil {
+		content = summary.Content
+	}
+	if err := l.store.AppendTurn(id, -1, provider.RoleUser, content, "", "", compactionMarker, "", nil); err != nil {
+		l.log.Warn("persist compaction", "err", err)
+		return
+	}
+	for _, m := range tail {
+		var tcJSON string
+		if len(m.ToolCalls) > 0 {
+			if b, err := json.Marshal(m.ToolCalls); err == nil {
+				tcJSON = string(b)
+			}
+		}
+		var it *store.Interaction
+		if m.Role == provider.RoleTool {
+			status := tools.StatusSuccess
+			if m.IsError {
+				status = tools.StatusFailure
+			}
+			it = &store.Interaction{Status: status}
+		}
+		if err := l.store.AppendTurn(id, -1, m.Role, m.Content, tcJSON, m.ToolCallID, m.Name, m.Reasoning, it); err != nil {
+			l.log.Warn("persist compaction tail", "err", err)
+			return
+		}
+	}
+}
+
+// fmtTokens renders a token count compactly (12.3k).
+func fmtTokens(n int) string {
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d", n)
 }
 
 // resetMeasurement invalidates the provider-measured size after rewriting

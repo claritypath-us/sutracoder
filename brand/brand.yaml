@@ -50,6 +50,9 @@ paths:
   temp_prefix: ".{{name}}-"
   # Session exports default to <export_prefix><session-id>.md.
   export_prefix: "{{name}}-"
+  # API keys typed at the /connect prompt are saved here, inside the data
+  # dir, readable only by you (mode 0600). Never in config.toml.
+  credentials_file: credentials.json
 
 splash:
   # The wordmark shown at the top of the TUI. Either inline text here or
@@ -76,9 +79,12 @@ splash:
 # User-Agent for outbound metadata requests (models.dev catalog).
 user_agent: "{{name}}"
 
-# Webenv vault contexts searched, in order, for provider keys (users can
+# Edgevault vault contexts searched, in order, for provider keys (users can
 # override with vault_contexts in config.toml).
 vault_contexts: ["{{name}}", default]
+# Dotenv file holding VAULT_URL / VAULT_TOKEN when they are not exported
+# ("" = environment only).
+vault_env_file: ~/docker/stack/.env
 
 # Runtime defaults. Every key here is also a config.toml key, and config.toml,
 # env vars and flags all win over these. The default provider lives in
@@ -95,6 +101,7 @@ defaults:
   show_thinking: true
   shell: ""                   # "" = bash on $PATH, else sh
   instructions: []            # extra instruction files for every session
+  optimize_prompts: false     # rewrite long prompts into fewer tokens first (/optimize)
 
 prompts:
   # Paths relative to the brand folder.
@@ -102,6 +109,8 @@ prompts:
   init: prompts/init.md       # what /init asks the agent to do
   compact: prompts/compact.md # system prompt of the history summarizer
   skills: prompts/skills.md   # preamble of the skills list in the system prompt
+  task: prompts/task.md       # system prompt of read-only sub-agents (task tool)
+  optimize: prompts/optimize.md # system prompt of the prompt optimizer
 
 instructions:
   # Per-directory instruction files, in preference order (the first present
@@ -170,3 +179,14 @@ agent:
   compact_keep_recent: 6
   # Retries of transient provider errors within one turn.
   provider_retries: 4
+  # Before summarizing, old tool outputs are swapped for one-line stubs once
+  # the prompt reaches this fraction of the window. It is cheap (no model
+  # call) and usually frees enough room on its own.
+  prune_ratio: 0.6
+  # The newest tool output, up to this share of the window, is never pruned.
+  prune_protect_ratio: 0.25
+  # Turn limit for each read-only sub-agent started by the task tool
+  # (0 removes the tool).
+  task_max_turns: 25
+  # The prompt optimizer only rewrites prompts at least this long.
+  optimize_min_chars: 400

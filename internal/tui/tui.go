@@ -91,6 +91,10 @@ type model struct {
 	follow bool
 	// approval is the open confirmation prompt, if any.
 	approval *approvalPrompt
+	// prompt is the open picker / text-entry question, if any; prompts
+	// queue behind it.
+	prompt  *promptModal
+	prompts []*agent.Prompt
 	// lastCtrlC supports "press ctrl+c again to quit".
 	lastCtrlC time.Time
 	// dirty marks that the transcript needs re-rendering.
@@ -229,6 +233,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.approval != nil {
 			return m.handleApprovalKey(msg)
 		}
+		if m.prompt != nil {
+			if m.prompt.handleKey(msg) {
+				m.nextPrompt()
+			}
+			m.layout()
+			return m, nil
+		}
 		return m.handleKey(msg)
 	}
 	var cmd tea.Cmd
@@ -274,6 +285,14 @@ func (m *model) applyEvent(ev agent.Event) {
 	case agent.EventPlanUpdated:
 		m.planItems = ev.Plan
 		m.layout()
+	case agent.EventPrompt:
+		if ev.Prompt != nil {
+			m.prompts = append(m.prompts, ev.Prompt)
+			if m.prompt == nil {
+				m.nextPrompt()
+			}
+			m.layout()
+		}
 	case agent.EventApproval:
 		m.approval = &approvalPrompt{reply: ev.Approval.Reply, summary: ev.Approval.Call.Summary, dangerous: ev.Approval.Call.Dangerous}
 		m.layout()
@@ -304,6 +323,14 @@ func (m *model) applyEvent(ev agent.Event) {
 		if m.approval != nil {
 			// The run ended while asking (stopped): the question is moot.
 			m.approval = nil
+			m.layout()
+		}
+		if m.prompt != nil || len(m.prompts) > 0 {
+			// Same for pickers: the goroutine waiting on them is gone.
+			if m.prompt != nil {
+				m.prompt.reply("", false)
+			}
+			m.prompt, m.prompts = nil, nil
 			m.layout()
 		}
 	case agent.EventSystem:
@@ -494,6 +521,15 @@ func (m model) submitLine() (tea.Model, tea.Cmd) {
 	}
 	m.refresh()
 	return m, m.spin.Tick
+}
+
+// nextPrompt opens the next queued question, or closes the modal.
+func (m *model) nextPrompt() {
+	m.prompt = nil
+	if len(m.prompts) > 0 {
+		m.prompt = newPromptModal(m.prompts[0])
+		m.prompts = m.prompts[1:]
+	}
 }
 
 // handleApprovalKey answers the inline confirmation prompt.

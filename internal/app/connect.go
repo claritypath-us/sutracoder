@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"sutracoder/internal/agent"
-	"sutracoder/internal/branding"
 	"sutracoder/internal/catalog"
 	"sutracoder/internal/config"
 	"sutracoder/internal/provider"
@@ -65,6 +65,9 @@ func (a *App) resolveSpec(name string) (provider.Spec, config.ProviderConfig, er
 		}
 		if pc.APIKeyEnv != "" {
 			spec.KeyEnv = append([]string{pc.APIKeyEnv}, spec.KeyEnv...)
+		}
+		if pc.VaultKey != "" {
+			spec.VaultKey = pc.VaultKey
 		}
 		if pc.Local {
 			spec.Local = true
@@ -130,10 +133,35 @@ func configHint(cfg config.Config) string {
 	return config.DefaultConfigPath()
 }
 
-// resolveKey finds the API key for spec: an explicit api_key reference, the
-// environment, then (for remote providers) the vault contexts. Local
-// providers never touch the vault unless configured to, so startup stays
-// instant when the vault is unreachable.
+// errNoKey reports that no credential resolved for a provider that needs
+// one; the interactive /connect flow answers it by prompting for the key.
+type errNoKey struct {
+	provider string
+	envs     []string
+	vaultKey string
+	contexts []string
+	// down is why the vault could not be asked (nil when it answered).
+	down error
+}
+
+// Error implements error.
+func (e *errNoKey) Error() string {
+	where := "the vault is not configured"
+	switch {
+	case e.down != nil:
+		where = e.down.Error()
+	case len(e.contexts) > 0 && vault.Default() != nil:
+		where = fmt.Sprintf("not in vault contexts %s as %s", strings.Join(e.contexts, ", "), e.vaultKey)
+	}
+	return fmt.Sprintf("no API key for %s (%s): set %s, add %s to the vault, or enter it at the /connect prompt",
+		e.provider, where, strings.Join(e.envs, " / "), e.vaultKey)
+}
+
+// resolveKey finds the API key for spec, in order: an explicit api_key
+// reference, the environment, a key saved from the /connect prompt, then
+// (remote providers only) the vault contexts. Local providers never touch
+// the vault unless configured to, so startup stays instant when it is
+// unreachable.
 func (a *App) resolveKey(ctx context.Context, spec provider.Spec, pc config.ProviderConfig) (string, vault.Source, error) {
 	contexts := a.cfg.VaultContexts
 	if pc.APIKey != "" {
@@ -143,20 +171,81 @@ func (a *App) resolveKey(ctx context.Context, spec provider.Spec, pc config.Prov
 		}
 		return v, vault.Source{Kind: "config", Name: "api_key"}, nil
 	}
-	if spec.Local {
-		for _, n := range spec.KeyEnv {
-			if v := strings.TrimSpace(os.Getenv(n)); v != "" {
-				return v, vault.Source{Kind: "env", Name: n}, nil
-			}
+	for _, n := range spec.KeyEnv {
+		if v := strings.TrimSpace(os.Getenv(n)); n != "" && v != "" {
+			return v, vault.Source{Kind: "env", Name: n}, nil
 		}
+	}
+	if v, ok := a.creds.Get(spec.Name); ok {
+		return v, vault.Source{Kind: "saved", Name: a.creds.Path}, nil
+	}
+	if spec.Local {
 		return "", vault.Source{}, nil
 	}
-	v, src := vault.Resolve(ctx, spec.KeyEnv, contexts)
+	v, src := vault.Resolve(ctx, spec.KeyEnv, spec.VaultKeys(), contexts)
 	if v == "" {
-		return "", src, fmt.Errorf("no API key for %s: set %s or store it in vault context %q",
-			spec.Name, strings.Join(spec.KeyEnv, " / "), firstOr(contexts, branding.Current().Identity.Name))
+		return "", src, &errNoKey{provider: spec.Name, envs: spec.KeyEnv, vaultKey: spec.VaultKeys()[0], contexts: contexts, down: vault.Down()}
 	}
 	return v, src, nil
+}
+
+// locateKey reports where spec's key comes from without fetching a vault
+// value (vault keys are found through the context listings), for
+// /providers and /auth.
+func (a *App) locateKey(ctx context.Context, spec provider.Spec, pc config.ProviderConfig) (vault.Source, error) {
+	if pc.APIKey != "" {
+		if strings.HasPrefix(pc.APIKey, "vault:") {
+			// A pinned vault reference must still be checked by value.
+			_, src, err := a.resolveKey(ctx, spec, pc)
+			return src, err
+		}
+		return vault.Source{Kind: "config", Name: "api_key"}, nil
+	}
+	for _, n := range spec.KeyEnv {
+		if n != "" && strings.TrimSpace(os.Getenv(n)) != "" {
+			return vault.Source{Kind: "env", Name: n}, nil
+		}
+	}
+	if _, ok := a.creds.Get(spec.Name); ok {
+		return vault.Source{Kind: "saved", Name: a.creds.Path}, nil
+	}
+	if spec.Local {
+		return vault.Source{}, nil
+	}
+	contexts := a.cfg.VaultContexts
+	if src, ok := vault.Locate(ctx, spec.VaultKeys(), contexts); ok {
+		return src, nil
+	}
+	return vault.Source{}, &errNoKey{provider: spec.Name, envs: spec.KeyEnv, vaultKey: spec.VaultKeys()[0], contexts: contexts, down: vault.Down()}
+}
+
+// quickKeySource reports where spec's key would come from without any
+// network I/O (no vault lookup), for the provider picker.
+func (a *App) quickKeySource(spec provider.Spec, pc config.ProviderConfig) string {
+	switch {
+	case pc.APIKey != "":
+		return "key: config"
+	case spec.Local:
+		return "local"
+	}
+	for _, n := range spec.KeyEnv {
+		if n != "" && strings.TrimSpace(os.Getenv(n)) != "" {
+			return "key: $" + n
+		}
+	}
+	if _, ok := a.creds.Get(spec.Name); ok {
+		return "key: saved"
+	}
+	if vault.Default() == nil {
+		return "key needed"
+	}
+	switch src, found, known := vault.Peek(spec.VaultKeys(), a.cfg.VaultContexts); {
+	case found:
+		return "key: vault " + src.Name
+	case known:
+		return "key needed (not in vault)"
+	}
+	return "key: vault, else prompt"
 }
 
 // resolveHeaders expands secret references in configured headers.
@@ -196,12 +285,20 @@ func (a *App) buildProvider(ctx context.Context, spec provider.Spec, pc config.P
 	}
 }
 
-// ensureConnected establishes the configured provider if it is not up.
+// ensureConnected establishes the configured provider if it is not up. In
+// the interactive UI a missing API key is asked for (and saved) instead of
+// failing the first message.
 func (a *App) ensureConnected(ctx context.Context) error {
 	if a.Connected() {
 		return nil
 	}
-	return a.connect(ctx, a.Provider(), a.Model())
+	name := a.Provider()
+	err := a.connect(ctx, name, a.Model())
+	var nk *errNoKey
+	if errors.As(err, &nk) && a.Interactive() && a.promptForKey(ctx, name) {
+		err = a.connect(ctx, name, a.Model())
+	}
+	return err
 }
 
 // connect resolves, builds, probes, and installs provider name with model

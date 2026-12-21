@@ -70,12 +70,12 @@ func Open(dbPath, interactionsDir string) (*Store, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	if err := applySchema(db); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	em, err := newEmitter(interactionsDir)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db, emitter: em}, nil
@@ -133,7 +133,7 @@ func ensureColumn(db *sql.DB, table, column, declType string) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if rows.Next() {
 		// Column already present; nothing to do.
 		return rows.Err()
@@ -248,7 +248,7 @@ func (s *Store) ListTurns(sessionID string) ([]Turn, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Turn
 	for rows.Next() {
 		var t Turn
@@ -288,7 +288,7 @@ func (s *Store) ListSessions(limit int) ([]SessionInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []SessionInfo
 	for rows.Next() {
 		var si SessionInfo
@@ -320,7 +320,7 @@ func (s *Store) ResolveSessionID(prefix string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var id string

@@ -106,7 +106,7 @@ func (a *App) systemPrompt() string {
 	root := a.engine.Root
 	extra := a.cfg.Instructions
 	model := a.cfg.Model
-	shell := a.cfg.Shell
+	shell := config.ResolveShell(a.cfg.Shell)
 	a.mu.Unlock()
 
 	var b strings.Builder

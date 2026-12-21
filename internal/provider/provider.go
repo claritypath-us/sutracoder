@@ -214,7 +214,7 @@ var ErrStreamStalled = errors.New("stream stalled: no data received within idle 
 // Provider abstracts one LLM backend capable of streaming tool-calling
 // completions.
 type Provider interface {
-	// Name returns the provider's canonical name (e.g. "marg", "openai").
+	// Name returns the provider's canonical name (e.g. "llamacpp", "openai").
 	Name() string
 	// Complete performs one chat completion, emitting streaming text deltas
 	// to onDelta (which may be nil) and returning the assembled response.

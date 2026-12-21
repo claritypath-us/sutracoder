@@ -207,6 +207,9 @@ func (m *model) layout() {
 	if m.approval != nil {
 		reserved += 5
 	}
+	if m.prompt != nil {
+		reserved += m.prompt.height()
+	}
 	if m.comp.active() {
 		reserved += m.comp.height()
 	}
@@ -499,6 +502,10 @@ func toolSummary(name string, raw json.RawMessage) string {
 		}
 	case "complete_goal":
 		return ""
+	case "task":
+		return firstNonEmpty(str("description"), firstLineOf(str("prompt")))
+	case "load_skill":
+		return str("name")
 	}
 	s := string(raw)
 	if len(s) > 80 {
@@ -547,6 +554,9 @@ func (m model) View() string {
 	parts := []string{body}
 	if m.approval != nil {
 		parts = append(parts, m.renderApproval())
+	}
+	if m.prompt != nil {
+		parts = append(parts, m.prompt.view(m.width))
 	}
 	if m.comp.active() {
 		parts = append(parts, m.comp.view(m.width))
@@ -633,6 +643,12 @@ func (m model) statusBar() string {
 		right = append(right, fmt.Sprintf("$%.4f", s.CostUSD))
 	} else if s.Usage.PromptTokens > 0 {
 		right = append(right, fmt.Sprintf("%s tok", kTok(s.Usage.PromptTokens+s.Usage.CompletionTokens)))
+	}
+	if s.SavedTokens >= 1000 {
+		right = append(right, dimStyle.Render("⇣"+kTok(s.SavedTokens)+" saved"))
+	}
+	if s.Queued > 0 {
+		right = append(right, fmt.Sprintf("queue %d", s.Queued))
 	}
 	if s.Mode == "supervised" {
 		right = append(right, "supervised")

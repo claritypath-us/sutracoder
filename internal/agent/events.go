@@ -62,7 +62,49 @@ const (
 	// EventRunEnd is emitted by the controller when a background run
 	// finishes (Err holds its error, if any).
 	EventRunEnd
+	// EventPrompt asks the user to pick an option or type a value (provider
+	// picker, API key entry). Prompt holds the question and reply channel.
+	EventPrompt
 )
+
+// PromptOption is one choice in a picker prompt.
+type PromptOption struct {
+	// Value is returned when the option is chosen.
+	Value string
+	// Label is the option's main text.
+	Label string
+	// Detail is dim secondary text (status, description).
+	Detail string
+}
+
+// Prompt is a question routed from a background goroutine to the UI. With
+// Options it is a filterable picker; without, a text entry (masked when
+// Secret). The UI writes exactly one reply: the chosen value or typed text,
+// or "" with ok=false when the user cancels.
+type Prompt struct {
+	// Title is the question.
+	Title string
+	// Hint is a dim line under the title (where a key is saved, keys).
+	Hint string
+	// Options makes this a picker; Selected is the initially highlighted value.
+	Options  []PromptOption
+	Selected string
+	// Secret masks typed input (API keys).
+	Secret bool
+	// AllowCustom lets enter in a picker return the typed filter text when
+	// no option matches it.
+	AllowCustom bool
+	// Reply receives the answer. Buffered size 1.
+	Reply chan PromptReply
+}
+
+// PromptReply is the user's answer to a Prompt.
+type PromptReply struct {
+	// Value is the chosen option value or the typed text.
+	Value string
+	// OK is false when the user cancelled.
+	OK bool
+}
 
 // Approval carries a pending restricted-tool confirmation from the agent
 // goroutine to the UI, with a reply channel the UI writes the decision to.
@@ -114,6 +156,8 @@ type Event struct {
 	Completed bool
 	// Usage is set on EventAssistantText with that turn's token usage.
 	Usage provider.Usage
+	// Prompt is set on EventPrompt.
+	Prompt *Prompt
 }
 
 // Sink receives events from the loop. It must not block indefinitely; the loop
