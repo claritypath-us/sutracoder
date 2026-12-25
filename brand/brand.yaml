@@ -82,7 +82,8 @@ user_agent: "{{name}}"
 # Edgevault vault contexts searched, in order, for provider keys (users can
 # override with vault_contexts in config.toml).
 vault_contexts: ["{{name}}", default]
-# Dotenv file holding VAULT_URL / VAULT_TOKEN when they are not exported
+# Dotenv file holding VAULT_URL and <PREFIX>_VAULT_TOKEN (this app's own token)
+# or VAULT_TOKEN (shared) when they are not exported
 # ("" = environment only).
 vault_env_file: ~/docker/stack/.env
 

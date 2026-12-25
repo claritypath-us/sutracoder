@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"sutracoder/internal/branding"
 )
 
 func TestGetUsesV1PathExplicitContextAndCaches(t *testing.T) {
@@ -96,6 +100,7 @@ func useVault(t *testing.T, srv *httptest.Server, tok string) {
 	defaultOnce = sync.Once{}
 	t.Setenv("VAULT_URL", srv.URL)
 	t.Setenv("VAULT_TOKEN", tok)
+	t.Setenv(branding.Current().Env("VAULT_TOKEN"), "")
 	t.Cleanup(func() { defaultOnce = sync.Once{}; defaultClient = nil })
 }
 
@@ -153,7 +158,7 @@ func TestRejectedTokenStopsLookups(t *testing.T) {
 }
 
 // TestForbiddenContextIsSkipped moves on past a context the token may not
-// read (VAULT_ALLOWED_CONTEXTS).
+// read.
 func TestForbiddenContextIsSkipped(t *testing.T) {
 	srv, _ := fakeVault(t, map[string]map[string]string{
 		"sutracoder": {"KEY_X": "hidden"}, "default": {"KEY_X": "shared"},
@@ -164,6 +169,44 @@ func TestForbiddenContextIsSkipped(t *testing.T) {
 	}
 	if Down() != nil {
 		t.Fatal("a 403 must not stop other lookups")
+	}
+}
+
+// TestOwnTokenWinsOverSharedToken checks the token order: the app's own token
+// (environment, then file) before the shared one (environment, then file).
+func TestOwnTokenWinsOverSharedToken(t *testing.T) {
+	own := branding.Current().Env("VAULT_TOKEN")
+	for _, tc := range []struct {
+		name, ownEnv, ownFile, sharedEnv, sharedFile, want, wantName string
+	}{
+		{"own env first", "oe", "of", "se", "sf", "oe", own},
+		{"own file before shared env", "", "of", "se", "sf", "of", own},
+		{"shared env", "", "", "se", "sf", "se", "VAULT_TOKEN"},
+		{"shared file last", "", "", "", "sf", "sf", "VAULT_TOKEN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			rest, ok := strings.CutPrefix(branding.Current().VaultEnvFile, "~/")
+			if !ok {
+				t.Skip("brand has no home-relative vault_env_file")
+			}
+			path := filepath.Join(home, rest)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			content := "VAULT_URL=https://file\nVAULT_TOKEN=" + tc.sharedFile + "\n" + own + "=" + tc.ownFile + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("VAULT_URL", "")
+			t.Setenv("VAULT_TOKEN", tc.sharedEnv)
+			t.Setenv(own, tc.ownEnv)
+			c := FromEnv()
+			if c == nil || c.Token != tc.want || c.TokenName != tc.wantName || c.BaseURL != "https://file" {
+				t.Fatalf("client = %+v", c)
+			}
+		})
 	}
 }
 

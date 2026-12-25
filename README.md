@@ -202,7 +202,8 @@ Keys are resolved in this order, and are never logged or printed:
    `vault_key` overrides it). Each context is listed once, and a value is
    fetched only for a key that is there.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment or
-     `~/docker/stack/.env`.
+     `~/docker/stack/.env`. Set `SUTRACODER_VAULT_TOKEN` to give sutracoder its
+     own token; it wins over `VAULT_TOKEN`.
    - A vault outage or a rejected token (HTTP 401) is detected once. After
      that, sutracoder fails fast instead of hanging. A context the token may
      not read (HTTP 403) is skipped.

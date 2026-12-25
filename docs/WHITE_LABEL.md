@@ -105,7 +105,7 @@ line. In summary:
 | `splash` | `logo`, `logo_file`, `show_version`, `credit`, `lines`, `placeholder`, `prompt`, `starting` | The opening screen: the wordmark (inline, or a file in the brand folder), the version, the credit line (empty hides it), extra lines, the input placeholder, the prompt marker, and the status text shown before anything connects. |
 | `user_agent` | | User-Agent for catalog downloads. |
 | `vault_contexts` | | Default edgevault vault contexts searched for keys. |
-| `vault_env_file` | | Dotenv file read for `VAULT_URL` / `VAULT_TOKEN` when they are not exported (stock `~/docker/stack/.env`; `""` = environment only). |
+| `vault_env_file` | | Dotenv file read for `VAULT_URL`, `<PREFIX>_VAULT_TOKEN` and `VAULT_TOKEN` when they are not exported (stock `~/docker/stack/.env`; `""` = environment only). |
 | `defaults` | `mode`, `max_turns`, `max_tokens_budget`, `max_tool_output_bytes`, `shell_timeout_sec`, `context_limit`, `max_output_tokens`, `temperature`, `show_thinking`, `shell`, `instructions`, `optimize_prompts` | The defaults the user's `config.toml` starts from. The user's file, env vars and flags still win. |
 | `prompts` | `system`, `init`, `compact`, `skills`, `task`, `optimize` | Paths of the prompt files (`task` = read-only sub-agent, `optimize` = prompt optimizer). |
 | `instructions` | `file_names`, `global_file`, `max_file_bytes`, `max_total_bytes`, `max_mention_bytes` | Which per-directory instruction files are read (`AGENTS.md`, then `CLAUDE.md`), the global one, and size caps. |

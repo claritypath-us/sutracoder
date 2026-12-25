@@ -387,11 +387,14 @@ For each provider, sutracoder looks for the key in this order:
      listings alone, so they never pull secret values.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment, or else from
      `~/docker/stack/.env`.
+   - `SUTRACODER_VAULT_TOKEN`, from the same places, is sutracoder's own token
+     and wins over `VAULT_TOKEN`. Create it in the vault's folder with
+     `edgevault token add sutracoder --contexts sutracoder,default`, so
+     sutracoder can read only those contexts.
    - Lookups are cached for the life of the process.
    - If the vault is unreachable, or rejects `VAULT_TOKEN` (HTTP 401),
      sutracoder says so once and stops asking it, so it never hangs. A
-     context your token isn't allowed to read (HTTP 403,
-     `VAULT_ALLOWED_CONTEXTS` on the vault) is skipped.
+     context your token isn't allowed to read (HTTP 403) is skipped.
 
 ### Entering a key at the prompt
 
@@ -517,7 +520,8 @@ context_limit = 32768
 `SUTRACODER_SHELL`, `SUTRACODER_MAX_TURNS`, `SUTRACODER_MAX_TOKENS_BUDGET`,
 `SUTRACODER_MAX_TOOL_OUTPUT_BYTES`, `SUTRACODER_SHELL_TIMEOUT_SEC`,
 `SUTRACODER_CONTEXT_LIMIT`, `SUTRACODER_MAX_OUTPUT_TOKENS`,
-`SUTRACODER_TEMPERATURE`, `SUTRACODER_OPTIMIZE_PROMPTS`, `SUTRACODER_BRAND_DIR`.
+`SUTRACODER_TEMPERATURE`, `SUTRACODER_OPTIMIZE_PROMPTS`, `SUTRACODER_BRAND_DIR`,
+`SUTRACODER_VAULT_TOKEN` ([section 8](#8-api-keys-and-the-vault)).
 
 `SUTRACODER` is the brand's `env_prefix`. In a rebranded build the variables
 use its prefix instead, for example `ACME_PROVIDER`.
@@ -850,8 +854,8 @@ own folders.
 | `ollama unreachable at http://127.0.0.1:11434/v1` | Ollama runs on another machine: set `OLLAMA_HOST=192.168.0.67:11434`, or set `base_url` in `[providers.ollama]`. If the Proxmox container is stopped, start it (`pct start 101` on the Proxmox host). |
 | `no API key for deepinfra (not in vault contexts sutracoder, default as KEY_DEEP_INFRA) …` | Add the key to the environment or the vault under that name, or type it at the `/connect` prompt ([section 8](#8-api-keys-and-the-vault)). `/providers` shows where each key resolves from. |
 | Every remote provider shows `key missing` | Check `VAULT_URL` and `VAULT_TOKEN`: export them, or check `~/docker/stack/.env`. |
-| `vault rejected VAULT_TOKEN (HTTP 401)` | The token is wrong or was rotated. Copy the current one from the vault deployment into `~/docker/stack/.env`. |
-| `vault context not authorized for this token (HTTP 403 …)` | The vault's `VAULT_ALLOWED_CONTEXTS` excludes that context. sutracoder skips it and tries the next one. |
+| `vault rejected VAULT_TOKEN (HTTP 401)` (or `SUTRACODER_VAULT_TOKEN`) | The named token is wrong, was replaced, or was removed from the vault. Set the current one where you keep it. |
+| `vault context not authorized for this token (HTTP 403 …)` | The token wasn't granted that context, or the vault's `VAULT_ALLOWED_CONTEXTS` excludes it. sutracoder skips it and tries the next one. |
 | `HTTP 429 … usage limit` / `insufficient_quota` | Your credit or plan is used up. sutracoder doesn't retry this; top up, or switch provider. |
 | `HTTP 503 … high demand` followed by retries | The provider is overloaded. sutracoder retries with backoff; if all retries fail, try another model or `/retry` later. |
 | `does not serve the default X; using Y` | The provider retired the built-in default model. Pick one with `/models` and `/model`, or set `model` in the provider's table. |

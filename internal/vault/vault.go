@@ -3,7 +3,10 @@
 //
 //	GET $VAULT_URL/v1/secrets/<context>        → {"context","keys","count"} (names only)
 //	GET $VAULT_URL/v1/secrets/<context>/<key>  → {"context","key","value","label",…}
-//	Authorization: Bearer $VAULT_TOKEN
+//	Authorization: Bearer <token>
+//
+// The token is $<PREFIX>_VAULT_TOKEN, the app's own token (limited to the
+// contexts it needs), or else the shared $VAULT_TOKEN.
 //
 // It is used only when a key is absent from the environment. Every secret is
 // addressed as context + key; there is no implicit fallback between contexts,
@@ -44,6 +47,8 @@ type Client struct {
 	BaseURL string
 	// Token is the bearer token.
 	Token string
+	// TokenName is the variable Token came from, for error messages.
+	TokenName string
 	// HTTPClient overrides the default client (tests inject fakes).
 	HTTPClient *http.Client
 
@@ -92,21 +97,31 @@ func SetDefault(c *Client) (restore func()) {
 
 // FromEnv builds a Client from VAULT_URL/VAULT_TOKEN, falling back to parsing
 // the brand's vault_env_file (stock: ~/docker/stack/.env) when the variables
-// are unset. Returns nil when
-// credentials are unavailable, so callers degrade gracefully.
+// are unset. The app's own token, <PREFIX>_VAULT_TOKEN, wins over the shared
+// VAULT_TOKEN wherever either is set. Returns nil when credentials are
+// unavailable, so callers degrade gracefully.
 func FromEnv() *Client {
+	ownToken := branding.Current().Env("VAULT_TOKEN")
 	base := strings.TrimSpace(os.Getenv("VAULT_URL"))
-	token := strings.TrimSpace(os.Getenv("VAULT_TOKEN"))
+	token, tokenName := strings.TrimSpace(os.Getenv(ownToken)), ownToken
 	if base == "" || token == "" {
+		var file string
 		if path := envFile(); path != "" {
 			if b, rerr := os.ReadFile(path); rerr == nil {
-				if base == "" {
-					base = parseEnvFile(string(b), "VAULT_URL")
-				}
-				if token == "" {
-					token = parseEnvFile(string(b), "VAULT_TOKEN")
-				}
+				file = string(b)
 			}
+		}
+		if base == "" {
+			base = parseEnvFile(file, "VAULT_URL")
+		}
+		if token == "" {
+			token = parseEnvFile(file, ownToken)
+		}
+		if token == "" {
+			token, tokenName = strings.TrimSpace(os.Getenv("VAULT_TOKEN")), "VAULT_TOKEN"
+		}
+		if token == "" {
+			token = parseEnvFile(file, "VAULT_TOKEN")
 		}
 	}
 	if base == "" || token == "" {
@@ -115,6 +130,7 @@ func FromEnv() *Client {
 	return &Client{
 		BaseURL:    strings.TrimSuffix(base, "/"),
 		Token:      token,
+		TokenName:  tokenName,
 		HTTPClient: &http.Client{Timeout: 4 * time.Second},
 		cache:      map[string]cacheEntry{},
 	}
@@ -236,7 +252,7 @@ func (c *Client) cachedHas(contextName, key string) (has, known bool) {
 
 // getJSON performs an authenticated GET and decodes a 200 body into out. It
 // maps the vault's statuses: 401 (token rejected) and transport failures
-// mark the client down; 403 (context not in VAULT_ALLOWED_CONTEXTS) and 404
+// mark the client down; 403 (context not granted to this token) and 404
 // are per-request errors.
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
@@ -264,12 +280,16 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 		}
 		return nil
 	case http.StatusUnauthorized:
-		c.markDown(errors.New("vault rejected VAULT_TOKEN (HTTP 401); refresh it from the vault deployment"))
+		name := c.TokenName
+		if name == "" {
+			name = "VAULT_TOKEN"
+		}
+		c.markDown(fmt.Errorf("vault rejected %s (HTTP 401); refresh it from the vault deployment", name))
 		return c.downErr
 	case http.StatusNotFound:
 		return ErrNotFound
 	case http.StatusForbidden:
-		return fmt.Errorf("vault context not authorized for this token (HTTP 403, VAULT_ALLOWED_CONTEXTS)")
+		return fmt.Errorf("vault context not authorized for this token (HTTP 403)")
 	default:
 		return fmt.Errorf("vault HTTP %d: %s", resp.StatusCode, detail(resp.Body))
 	}
