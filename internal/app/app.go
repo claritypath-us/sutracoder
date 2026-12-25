@@ -74,19 +74,22 @@ type App struct {
 	opts    Options
 
 	prov     provider.Provider
-	rawProv  provider.Provider // prov without the text-tool wrapper
+	rawProv  provider.Provider // prov without the tool-mode wrapper
 	toolMode string            // "native" or "text"
 	// toolModePinned is set by /toolmode so model switches keep the choice.
 	toolModePinned bool
-	spec           provider.Spec
-	modelInfo      catalog.Model
-	hasInfo        bool
-	limits         agent.Limits
-	models         []string // last model list fetched from the provider
-	loop           *agent.Loop
-	events         chan agent.Event
-	running        bool
-	runStop        context.CancelFunc
+	// noNativeTools holds "provider/model" keys whose server refused native
+	// tools, so later switches to them start in text mode.
+	noNativeTools map[string]bool
+	spec          provider.Spec
+	modelInfo     catalog.Model
+	hasInfo       bool
+	limits        agent.Limits
+	models        []string // last model list fetched from the provider
+	loop          *agent.Loop
+	events        chan agent.Event
+	running       bool
+	runStop       context.CancelFunc
 	// startupProvider is the provider the --base-url flag was meant for.
 	startupProvider string
 	// sessionAllow holds tools the user allowed for the rest of the session.
@@ -137,6 +140,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, opts Options) *Ap
 		events:          events,
 		startupProvider: cfg.Provider,
 		sessionAllow:    map[string]bool{},
+		noNativeTools:   map[string]bool{},
 	}
 	credPath := ""
 	if cfg.DataDir != "" {

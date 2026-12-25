@@ -181,15 +181,8 @@ func (a *App) pickModel(ctx context.Context) {
 	}
 	cur := a.Model()
 	opts := make([]agent.PromptOption, 0, len(served))
-	for _, id := range served {
-		detail := ""
-		if m, ok := a.catalogData().Lookup(a.Provider(), id); ok {
-			detail = "ctx " + kTokens(m.Context)
-			if m.Cost.Input > 0 || m.Cost.Output > 0 {
-				detail += fmt.Sprintf(" · $%.2f/$%.2f per M", m.Cost.Input, m.Cost.Output)
-			}
-		}
-		opts = append(opts, agent.PromptOption{Value: id, Label: id, Detail: detail})
+	for _, r := range (modelQuery{}).apply(a.modelRows(a.Provider(), served)) {
+		opts = append(opts, agent.PromptOption{Value: r.ID, Label: r.ID, Detail: r.detail()})
 	}
 	choice, ok := a.ask(ctx, agent.Prompt{
 		Title: "Model for " + a.Provider() + " (esc keeps " + cur + ")", Options: opts, Selected: cur, AllowCustom: true,

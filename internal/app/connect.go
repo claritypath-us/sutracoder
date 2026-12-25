@@ -353,9 +353,9 @@ func (a *App) connect(ctx context.Context, name, model string) error {
 	}
 
 	limits, info, hasInfo := a.resolveLimits(ctx, spec, pc, model)
-	toolMode, autoText := chooseToolMode(ctx, spec, pc, model)
+	toolMode, textWhy := a.chooseToolMode(ctx, spec, pc, model)
 	raw := prov
-	prov = wrapToolMode(raw, toolMode)
+	prov = a.wrapToolMode(raw, spec.Name, toolMode, pc.ToolMode != "")
 	a.mu.Lock()
 	a.prov = prov
 	a.rawProv = raw
@@ -381,8 +381,8 @@ func (a *App) connect(ctx context.Context, name, model string) error {
 		a.log.Warn("save state", "err", err)
 	}
 	note := ""
-	if autoText {
-		note = " · text tool-calls (template has no native tool support)"
+	if textWhy != "" {
+		note = " · text tool-calls (" + textWhy + ")"
 	} else if toolMode == "text" {
 		note = " · text tool-calls"
 	}
@@ -556,27 +556,51 @@ func fetchLlamaProps(ctx context.Context, base, model string) llamaProps {
 }
 
 // chooseToolMode returns the tool protocol for model: the configured
-// tool_mode if set, otherwise "text" when llama.cpp reports that the model's
-// chat template cannot render tools (it would silently drop them), else
-// "native". auto reports whether the text mode was detected rather than set.
-func chooseToolMode(ctx context.Context, spec provider.Spec, pc config.ProviderConfig, model string) (mode string, auto bool) {
+// tool_mode if set, otherwise "text" when the server already refused native
+// tools for the model or llama.cpp reports that its chat template cannot
+// render tools (it would silently drop them), else "native". why explains a
+// text mode that was detected rather than set.
+func (a *App) chooseToolMode(ctx context.Context, spec provider.Spec, pc config.ProviderConfig, model string) (mode, why string) {
 	if pc.ToolMode != "" {
-		return pc.ToolMode, false
+		return pc.ToolMode, ""
+	}
+	a.mu.Lock()
+	refused := a.noNativeTools[spec.Name+"/"+model]
+	a.mu.Unlock()
+	if refused {
+		return "text", "model has no native tool support"
 	}
 	if spec.Flavor == provider.FlavorLlamaCPP {
 		if p := fetchLlamaProps(ctx, spec.BaseURL, model); p.ToolsKnown && !p.SupportsTools {
-			return "text", true
+			return "text", "template has no native tool support"
 		}
 	}
-	return "native", false
+	return "native", ""
 }
 
-// wrapToolMode returns raw, wrapped for the text tool protocol when asked.
-func wrapToolMode(raw provider.Provider, mode string) provider.Provider {
-	if mode == "text" {
+// wrapToolMode returns raw wrapped for mode. Native mode falls back to text
+// when the server refuses tools for a model, unless the user chose native
+// explicitly (tool_mode or /toolmode).
+func (a *App) wrapToolMode(raw provider.Provider, name, mode string, explicit bool) provider.Provider {
+	switch {
+	case mode == "text":
 		return &provider.TextToolProvider{Inner: raw}
+	case explicit:
+		return raw
 	}
-	return raw
+	return &provider.AutoToolProvider{Inner: raw, OnFallback: func(model string) { a.toolsRefused(name, model) }}
+}
+
+// toolsRefused records that provider name does not take native tools for
+// model, and tells the user that text tool calls are used from here on.
+func (a *App) toolsRefused(name, model string) {
+	a.mu.Lock()
+	a.noNativeTools[name+"/"+model] = true
+	if a.cfg.Provider == name && a.cfg.Model == model {
+		a.toolMode = "text"
+	}
+	a.mu.Unlock()
+	a.notify("%s does not support native tool calls; switched to text tool calls (see /toolmode)", model)
 }
 
 // resolveLimits derives context window, output cap, and reasoning-echo field
@@ -653,7 +677,7 @@ func (a *App) setModel(ctx context.Context, model string) error {
 	}
 	_, pc, _ := a.resolveSpec(spec.Name)
 	limits, info, has := a.resolveLimits(ctx, spec, pc, model)
-	mode, autoText := chooseToolMode(ctx, spec, pc, model)
+	mode, textWhy := a.chooseToolMode(ctx, spec, pc, model)
 	a.mu.Lock()
 	a.cfg.Model = model
 	a.limits = limits
@@ -661,7 +685,7 @@ func (a *App) setModel(ctx context.Context, model string) error {
 	modeChanged := !a.toolModePinned && a.rawProv != nil && mode != a.toolMode
 	if modeChanged {
 		a.toolMode = mode
-		a.prov = wrapToolMode(a.rawProv, mode)
+		a.prov = a.wrapToolMode(a.rawProv, spec.Name, mode, pc.ToolMode != "")
 	}
 	prov := a.prov
 	loop := a.loop
@@ -676,8 +700,8 @@ func (a *App) setModel(ctx context.Context, model string) error {
 	}
 	if modeChanged {
 		why := ""
-		if autoText {
-			why = " (template has no native tool support)"
+		if textWhy != "" {
+			why = " (" + textWhy + ")"
 		}
 		a.notify("tool mode: %s%s", mode, why)
 	}

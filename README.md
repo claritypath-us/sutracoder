@@ -91,7 +91,8 @@ in `~/.local/share/sutracoder/state.json`.
 | `/connect [prov[/model]]` (`/provider`, `/login`) | with no argument, pick a provider from a list; asks for a missing API key and saves it |
 | `/providers` | list providers and whether each key resolves |
 | `/model [id \| prov/id]` | pick (no argument) or switch the model |
-| `/models [filter \| refresh]` | list served models (`refresh` re-downloads the models.dev catalog) |
+| `/models [tools] [name] [filter]` | list served models, tool support first then cheapest (`tools` hides no-tools models, `name` sorts alphabetically) |
+| `/models refresh` | re-download the models.dev catalog |
 | `/toolmode [native\|text]` | choose the tool-calling protocol |
 | `/mode [autonomous\|supervised]` | choose the approval mode |
 | `/auth [set\|remove] [prov]` (`/logout`) | check, enter or delete a key (never printed) |
@@ -221,7 +222,9 @@ configured contexts).
 Some llama.cpp chat templates (Hermes-3 and others) silently drop `tools`.
 Sutracoder checks for this when it connects or switches model: if llama.cpp's
 `/props` reports `chat_template_caps.supports_tools: false`, text mode turns on
-automatically. You can also force it with `/toolmode text`, or with
+automatically. The same happens when a hosted provider refuses a request because
+the model doesn't support tools: Sutracoder resends it in text mode and tells
+you. You can also force it with `/toolmode text`, or with
 `tool_mode = "text"` on the provider. In text mode, sutracoder:
 
 - describes the tools in the system prompt

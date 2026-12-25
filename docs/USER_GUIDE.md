@@ -253,7 +253,7 @@ run first with `Esc`.
 | `/model` | Open the model picker for the current provider (headless: show the model). **idle** |
 | `/model <id>` | Switch model on the current provider. **idle** |
 | `/model <provider>/<id>` | Switch provider and model together. **idle** |
-| `/models [filter]` | List the models the provider serves, optionally filtered by a substring. |
+| `/models [tools] [name] [filter]` | List the models the provider serves, those with tool support first, then cheapest. `tools` hides models without tool support, `name` sorts alphabetically, and any other text filters by substring; combine them, as in `/models tools qwen`. See [Choosing a model](#choosing-a-model). |
 | `/models refresh` | Re-download the models.dev catalog (context sizes and prices). |
 | `/toolmode [native\|text]` | Show or set how tools are offered to the model; see [section 16](#16-working-with-small-local-models). **idle** |
 | `/auth [provider]` | Check whether a provider's key resolves, and from where. The key itself is never shown. |
@@ -339,6 +339,20 @@ When you connect without naming a model, sutracoder picks one in this order:
 
 Your last provider and model are remembered, and restored the next time you
 start sutracoder.
+
+### Choosing a model
+
+`/models` and the `/model` picker list models with native tool support first,
+then unknown ones (`tools ?`), then those without (`no tools`). Within each
+group the cheapest come first and models without a listed price last. "Cheapest"
+counts the input price three times and the output price once, because an agent
+mostly re-sends context.
+
+Tool support and prices come from the models.dev catalog, so run
+`/models refresh` if they look old. A `~` means the catalog has no entry for the
+model under this provider, and the details come from another provider's entry for
+the same model: its price and tool support may differ. If a provider refuses
+tools for a model, sutracoder lists it as `no tools` until you quit.
 
 ### Context and output limits
 
@@ -795,6 +809,12 @@ calls back from the model's text, as `<tool_call>{...}</tool_call>` blocks.
   chat template can't render tools (`chat_template_caps.supports_tools: false`,
   as with Hermes-3), text mode is turned on for you. The connect line then shows
   `text tool-calls (template has no native tool support)`.
+- **Automatic text mode when a provider refuses tools.** Some hosted models
+  reject any request that offers tools (`Tool calling is not supported for
+  model …`). sutracoder resends the request in text mode, tells you, and keeps
+  using text mode for that model until you quit. Other models still start in
+  native mode. If you set native mode yourself (`/toolmode native` or
+  `tool_mode = "native"`), it isn't changed for you and the error is shown.
 - **Switching by hand:** use `/toolmode text`, or set `tool_mode = "text"` in the
   provider's table. Use `/toolmode native` to go back.
 
@@ -859,6 +879,8 @@ own folders.
 | `HTTP 429 … usage limit` / `insufficient_quota` | Your credit or plan is used up. sutracoder doesn't retry this; top up, or switch provider. |
 | `HTTP 503 … high demand` followed by retries | The provider is overloaded. sutracoder retries with backoff; if all retries fail, try another model or `/retry` later. |
 | `does not serve the default X; using Y` | The provider retired the built-in default model. Pick one with `/models` and `/model`, or set `model` in the provider's table. |
+| `… does not support native tool calls; switched to text tool calls` | Not an error: the model has no native tool support, so sutracoder uses text mode ([section 16](#16-working-with-small-local-models)). For heavier work, pick a model with tool support using `/model`. |
+| `this model takes no native tools` | You chose native mode explicitly: use `/toolmode text`, or pick another model. |
 | The model answers but never uses tools | Its chat template probably drops tools: try `/toolmode text`. |
 | The model prints JSON instead of acting | Usually rescued automatically. If not, try `/toolmode text` or a larger model. |
 | No context percentage in the status bar, or the window looks wrong | sutracoder doesn't know this model's window: run `/models refresh`, or set `context_limit` in the provider's table. |
@@ -879,7 +901,7 @@ own folders.
 | providers in `opencode.json` | `[providers.<name>]` tables in `config.toml`, with keys as vault references |
 | Tab to switch agents (plan/build) | `/mode supervised` (approve every change) or `/mode autonomous` |
 
-Not supported yet: MCP servers, LSP integration and sub-agents.
+Not supported yet: MCP servers, LSP integration and sub-agents that can write.
 
 ## 20. Skills
 

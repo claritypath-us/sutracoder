@@ -393,3 +393,92 @@ func TestLocateKeyUsesVaultListing(t *testing.T) {
 		t.Fatalf("locateKey fetched %d secret values; listings should suffice", valueGets.Load())
 	}
 }
+
+// TestProviderRefusingToolsFallsBackToText checks that a hosted model that
+// rejects native tools keeps working in text mode, that other models still
+// start native, and that an explicit native choice is respected.
+func TestProviderRefusingToolsFallsBackToText(t *testing.T) {
+	var refused, answered atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"plain"},{"id":"capable"}]}`))
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, has := req["tools"]; has && req["model"] == "plain" {
+			refused.Add(1)
+			http.Error(w, `{"error":{"message":"Tool calling is not supported for model: plain"}}`, 400)
+			return
+		}
+		text := "Fixed."
+		if answered.Add(1) == 1 {
+			text = `<tool_call>{"name": "edit_file", "arguments": {"path": "calc.go", "search_block": "a - b", "replace_block": "a + b"}}</tool_call>`
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": text}, "finish_reason": "stop"}}})
+		_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\ndata: [DONE]\n\n")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := isolatedConfig(t)
+	cfg.Provider, cfg.Model = "hosted", "plain"
+	t.Setenv("HOSTED_TEST_KEY", "k")
+	cfg.Providers = map[string]config.ProviderConfig{"hosted": {BaseURL: srv.URL + "/v1", APIKey: "env:HOSTED_TEST_KEY"}}
+	_ = os.WriteFile(filepath.Join(cfg.Workspace, "calc.go"), []byte("func add(a, b int) int { return a - b }\n"), 0o644)
+	a := New(cfg, nil, nil, Options{SystemPrompt: "sys", Headless: true})
+	mode := func(want string) {
+		t.Helper()
+		if out, _ := a.HandleCommand("/toolmode"); !strings.Contains(out, "tool mode: "+want) {
+			t.Fatalf("want %s mode: %s", want, out)
+		}
+	}
+	run := func() (notices string, err error) {
+		t.Helper()
+		a.Submit("fix add")
+		for _, ev := range waitRunEnd(t, a) {
+			switch ev.Kind {
+			case agent.EventSystem:
+				notices += ev.Text + "\n"
+			case agent.EventRunEnd:
+				err = ev.Err
+			}
+		}
+		return notices, err
+	}
+
+	notices, err := run()
+	if err != nil {
+		t.Fatalf("run error: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(cfg.Workspace, "calc.go")); !strings.Contains(string(got), "a + b") {
+		t.Fatalf("edit did not run after the fallback: %s", got)
+	}
+	if !strings.Contains(notices, "switched to text tool calls") || refused.Load() != 1 {
+		t.Fatalf("refusals=%d notices=%s", refused.Load(), notices)
+	}
+	mode("text")
+
+	// A capable model goes back to native; returning to the refused one
+	// starts in text without asking the server again.
+	for _, step := range []struct{ model, mode string }{{"capable", "native"}, {"plain", "text"}} {
+		if err := a.setModel(context.Background(), step.model); err != nil {
+			t.Fatal(err)
+		}
+		mode(step.mode)
+		if _, err := run(); err != nil {
+			t.Fatalf("%s: %v", step.model, err)
+		}
+	}
+	if refused.Load() != 1 {
+		t.Fatalf("refused model was asked again: %d", refused.Load())
+	}
+
+	// An explicit native choice is kept, with a hint in the error.
+	a.HandleCommand("/toolmode native")
+	if _, err := run(); err == nil || !strings.Contains(err.Error(), "/toolmode text") {
+		t.Fatalf("explicit native: err = %v", err)
+	}
+	mode("native")
+}

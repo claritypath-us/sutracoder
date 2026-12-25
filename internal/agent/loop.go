@@ -657,6 +657,11 @@ func (l *Loop) completeWithRetry(ctx context.Context) (*provider.Response, error
 			if stErr.IsAuth() {
 				return nil, ErrFatal{fmt.Errorf("%w — check the API key (/auth)", err)}
 			}
+			if stErr.NoToolSupport() {
+				// Only reached when native mode was chosen explicitly;
+				// otherwise the provider wrapper already fell back.
+				return nil, ErrFatal{fmt.Errorf("%w — this model takes no native tools: use /toolmode text, or pick another with /model", err)}
+			}
 			if !stErr.IsTransient() {
 				return nil, ErrFatal{err}
 			}

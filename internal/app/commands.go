@@ -53,7 +53,7 @@ func builtinCommands() []*Command {
 		{Name: "connect", Aliases: []string{"provider", "login"}, Args: "[provider[/model]]", Desc: "pick or switch provider (asks for a missing API key and saves it)", IdleOnly: true, run: (*App).cmdConnect},
 		{Name: "providers", Desc: "list providers and whether their key resolves", run: (*App).cmdProviders},
 		{Name: "model", Args: "[id | provider/id]", Desc: "pick or switch model", IdleOnly: true, run: (*App).cmdModel},
-		{Name: "models", Args: "[filter | refresh]", Desc: "list models served by the provider", run: (*App).cmdModels},
+		{Name: "models", Args: "[tools] [name] [filter] | refresh", Desc: "list served models, tool support first then cheapest", run: (*App).cmdModels},
 		{Name: "toolmode", Args: "[native|text]", Desc: "tool-calling protocol (text = for models without native tools)", IdleOnly: true, run: (*App).cmdToolMode},
 		{Name: "mode", Args: "[autonomous|supervised]", Desc: "approval mode", IdleOnly: true, run: (*App).cmdMode},
 		{Name: "auth", Args: "[set|remove [provider]]", Desc: "check, enter or remove an API key (never printed)", run: (*App).cmdAuth},
@@ -334,10 +334,7 @@ func (a *App) cmdModels(args []string, _ string) (string, bool) {
 		}()
 		return "", false
 	}
-	filter := ""
-	if len(args) > 0 {
-		filter = strings.ToLower(args[0])
-	}
+	query := parseModelQuery(args)
 	go func() {
 		ctx, cancel := context.WithTimeout(a.baseCtx, 15*time.Second)
 		defer cancel()
@@ -370,12 +367,7 @@ func (a *App) cmdModels(args []string, _ string) (string, bool) {
 			a.models = ids
 			a.mu.Unlock()
 		}
-		var shown []string
-		for _, id := range ids {
-			if filter == "" || strings.Contains(strings.ToLower(id), filter) {
-				shown = append(shown, id)
-			}
-		}
+		shown := query.apply(a.modelRows(name, ids))
 		if len(shown) == 0 {
 			msg := "no models found for " + name
 			if srcErr != nil {
@@ -385,30 +377,24 @@ func (a *App) cmdModels(args []string, _ string) (string, bool) {
 			return
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s models (%s, %d", name, source, len(shown))
-		if filter != "" {
-			fmt.Fprintf(&b, " matching %q", filter)
-		}
-		b.WriteString(")\n")
+		fmt.Fprintf(&b, "%s models (%s, %d%s)\n", name, source, len(shown), query.describe())
 		cur := a.Model()
 		const maxShown = 80
-		for i, id := range shown {
+		approx := false
+		for i, r := range shown {
 			if i == maxShown {
 				fmt.Fprintf(&b, "  … %d more — narrow with /models <filter>\n", len(shown)-maxShown)
 				break
 			}
 			mark := " "
-			if id == cur {
+			if r.ID == cur {
 				mark = "●"
 			}
-			extra := ""
-			if m, ok := a.catalogData().Lookup(name, id); ok {
-				extra = fmt.Sprintf("  ctx %s", kTokens(m.Context))
-				if m.Cost.Input > 0 || m.Cost.Output > 0 {
-					extra += fmt.Sprintf("  $%.2f/$%.2f per M", m.Cost.Input, m.Cost.Output)
-				}
-			}
-			fmt.Fprintf(&b, " %s %s%s\n", mark, id, extra)
+			approx = approx || r.Approx
+			fmt.Fprintf(&b, " %s %s  %s\n", mark, r.ID, r.detail())
+		}
+		if approx {
+			b.WriteString("~ = details from another provider's entry for the same model\n")
 		}
 		b.WriteString("switch with /model <id>")
 		a.emit(agent.Event{Kind: agent.EventSystem, Text: b.String()})
@@ -437,7 +423,7 @@ func (a *App) cmdToolMode(args []string, _ string) (string, bool) {
 	}
 	a.toolMode = mode
 	a.toolModePinned = true
-	a.prov = wrapToolMode(a.rawProv, mode)
+	a.prov = a.wrapToolMode(a.rawProv, a.cfg.Provider, mode, true)
 	if a.loop != nil {
 		a.loop.SetProvider(a.prov)
 	}
