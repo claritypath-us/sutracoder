@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -167,6 +168,14 @@ type Engine struct {
 	reads map[string]readStamp
 	// readSavings counts output bytes those notes replaced.
 	readSavings int
+
+	// parent receives undo records of a role engine, so /undo in the session
+	// reverts what its roles edited.
+	parent *Engine
+	// writeGlobs, when non-empty, are the only paths edit_file and
+	// write_file may change.
+	writeGlobs []*regexp.Regexp
+	writeList  string
 }
 
 // readStamp identifies one read_file window of one file version.
@@ -232,6 +241,74 @@ func NewReadOnlyEngine(root string, maxOutputBytes int) *Engine {
 	return e
 }
 
+// NewRoleEngine derives an engine for a role from the session's engine e: the
+// same workspace, limits and approval gate, the read tools, and edit and shell
+// tools only when granted. writeGlobs (matched against workspace-relative
+// paths, "**" allowed) limit what the edit tools may change; they do not apply
+// to shell commands.
+func (e *Engine) NewRoleEngine(edit, shell bool, writeGlobs []string) (*Engine, error) {
+	r := NewReadOnlyEngine(e.Root, e.MaxOutputBytes)
+	r.ShellTimeout, r.Shell = e.ShellTimeout, e.Shell
+	r.Supervised, r.Approver = e.Supervised, e.Approver
+	r.parent = e
+	for _, g := range writeGlobs {
+		re, err := globToRegexp(g)
+		if err != nil {
+			return nil, fmt.Errorf("write pattern %q: %w", g, err)
+		}
+		r.writeGlobs = append(r.writeGlobs, re)
+	}
+	r.writeList = strings.Join(writeGlobs, ", ")
+	if edit {
+		r.register(&writeTool{r})
+		r.register(&editTool{r})
+	}
+	if shell {
+		r.register(&shellTool{r})
+	}
+	return r, nil
+}
+
+// MayWrite reports whether the edit tools may change a workspace-relative
+// path.
+func (e *Engine) MayWrite(rel string) bool {
+	if len(e.writeGlobs) == 0 {
+		return true
+	}
+	rel = filepath.ToSlash(rel)
+	for _, re := range e.writeGlobs {
+		if re.MatchString(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeDenied returns why a call may not write its target ("" = allowed).
+// Links are followed, so an allowed name cannot point at a forbidden file.
+func (e *Engine) writeDenied(name string, args json.RawMessage) string {
+	if len(e.writeGlobs) == 0 || name != "edit_file" && name != "write_file" {
+		return ""
+	}
+	var a struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &a)
+	abs, err := e.resolvePath(a.Path)
+	if err != nil {
+		return "" // the tool reports bad paths itself
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs)) // a new file
+	}
+	if rel := e.relPath(abs); !e.MayWrite(rel) {
+		return fmt.Sprintf("your role may not change %s; it may only change files matching: %s", rel, e.writeList)
+	}
+	return ""
+}
+
 // Register adds (or replaces) a tool after the defaults, e.g. load_skill.
 func (e *Engine) Register(t Tool) { e.register(t) }
 
@@ -288,6 +365,9 @@ func (e *Engine) Run(ctx context.Context, name string, args json.RawMessage) (re
 			ToolError: fmt.Sprintf("unknown tool %q", name),
 			Stderr:    fmt.Sprintf("unknown tool %q; available: %s", name, strings.Join(e.Names(), ", ")),
 		}
+	}
+	if why := e.writeDenied(name, args); why != "" {
+		return Result{Status: StatusFailure, Tool: name, Args: args, ToolError: "not permitted for this role", Stderr: why}
 	}
 	if gated, dangerous := e.needsApproval(name, args); gated {
 		call := Call{Tool: name, Args: args, Summary: summarizeCall(name, args), Dangerous: dangerous}
@@ -491,6 +571,9 @@ func (e *Engine) Checkpoint(label string) {
 // recordOriginal snapshots abs into the newest checkpoint before its first
 // modification in that checkpoint.
 func (e *Engine) recordOriginal(abs string) {
+	if e.parent != nil {
+		e.parent.recordOriginal(abs)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// Coarse mtimes could hide this change from the re-read check.

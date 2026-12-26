@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,6 +94,51 @@ type ProviderConfig struct {
 	Flavor string `toml:"flavor"`
 }
 
+// RoleConfig is a [roles.<name>] table.
+type RoleConfig struct {
+	// Model is the role's "provider/model" ("" = the role file's choice).
+	Model string `toml:"model"`
+	// MaxTurns overrides the role's model-call limit when positive.
+	MaxTurns int `toml:"max_turns"`
+}
+
+// TeamConfig is the [team] table: who /team runs, and the limits of one
+// /team or /review run.
+type TeamConfig struct {
+	// Roles is the usual line-up of /team.
+	Roles []string `toml:"roles"`
+	// MaxRounds is how many rounds of checks may fail before the run stops.
+	MaxRounds int `toml:"max_rounds"`
+	// MaxCostUSD stops the run once it has spent this much (0 = no limit).
+	MaxCostUSD float64 `toml:"max_cost_usd"`
+	// MaxTokens stops the run after this many tokens (0 = no limit). It also
+	// covers models without a known price.
+	MaxTokens int `toml:"max_tokens"`
+}
+
+// Values of OptimizeModel with a special meaning.
+const (
+	// OptimizeLocal uses a local server and never a paid model.
+	OptimizeLocal = "local"
+	// OptimizeSession uses the session's own model.
+	OptimizeSession = "session"
+)
+
+// Context scopes: how much earlier conversation a message is sent with.
+const (
+	// ContextFull sends everything (after pruning and compaction).
+	ContextFull = "full"
+	// ContextChat sends your messages and the final answers, no tool output.
+	ContextChat = "chat"
+	// ContextGoal sends only the session's first message.
+	ContextGoal = "goal"
+	// ContextNone sends nothing earlier.
+	ContextNone = "none"
+)
+
+// ContextScopes lists the scopes, most context first.
+var ContextScopes = []string{ContextFull, ContextChat, ContextGoal, ContextNone}
+
 // Config is the fully-resolved runtime configuration.
 type Config struct {
 	// Provider is the selected LLM provider name.
@@ -135,6 +181,22 @@ type Config struct {
 	// OptimizePrompts rewrites long user prompts into fewer tokens before
 	// they reach the agent (toggle with /optimize).
 	OptimizePrompts bool `toml:"optimize_prompts"`
+	// OptimizeModel is what rewrites them: "local" (default), "session", or
+	// a "provider/model".
+	OptimizeModel string `toml:"optimize_model"`
+	// ContextScope is how much earlier conversation each message is sent
+	// with: full, chat, goal or none (change it with /context).
+	ContextScope string `toml:"context_scope"`
+	// Roles holds [roles.<name>] overrides.
+	Roles map[string]RoleConfig `toml:"roles"`
+	// Team sets up /team and limits /team and /review runs.
+	Team TeamConfig `toml:"team"`
+	// RoleModels are the models chosen with /roles, remembered in the state
+	// file. They win over Roles.
+	RoleModels map[string]string `toml:"-"`
+	// TeamRoles is the line-up chosen with /roles, remembered in the state
+	// file (nil = Team.Roles).
+	TeamRoles []string `toml:"-"`
 	// Providers holds [providers.<name>] overrides and custom endpoints.
 	Providers map[string]ProviderConfig `toml:"providers"`
 	// ConfigPath is the resolved path of the loaded config file (empty if none).
@@ -142,6 +204,8 @@ type Config struct {
 	// providerPinned records that file/env chose the provider explicitly, so
 	// the last-used state must not override it.
 	providerPinned bool
+	// teamRolesPinned does the same for [team] roles.
+	teamRolesPinned bool
 }
 
 // Defaults returns the brand's default configuration (brand.yaml defaults
@@ -165,6 +229,12 @@ func Defaults() Config {
 		Instructions:       append([]string(nil), d.Instructions...),
 		ShowThinking:       d.ShowThinking,
 		OptimizePrompts:    d.OptimizePrompts,
+		OptimizeModel:      OptimizeLocal,
+		ContextScope:       ContextFull,
+		Team: TeamConfig{
+			Roles:     append([]string(nil), b.Agent.TeamRoles...),
+			MaxRounds: b.Agent.TeamMaxRounds, MaxCostUSD: b.Agent.TeamMaxCostUSD, MaxTokens: b.Agent.TeamMaxTokens,
+		},
 	}
 }
 
@@ -208,6 +278,7 @@ func Load(explicitPath string) (Config, error) {
 			}
 			cfg.ConfigPath = path
 			cfg.providerPinned = md.IsDefined("provider")
+			cfg.teamRolesPinned = md.IsDefined("team", "roles")
 		} else if explicitPath != "" {
 			// An explicitly-requested config that is missing is an error.
 			return cfg, fmt.Errorf("read config %s: %w", path, err)
@@ -261,6 +332,8 @@ func applyEnv(cfg *Config) {
 			cfg.OptimizePrompts = on
 		}
 	})
+	set("CONTEXT_SCOPE", func(v string) { cfg.ContextScope = v })
+	set("OPTIMIZE_MODEL", func(v string) { cfg.OptimizeModel = v })
 	setInt("MAX_TURNS", &cfg.MaxTurns)
 	setInt("MAX_TOKENS_BUDGET", &cfg.MaxTokensBudget)
 	setInt("MAX_TOOL_OUTPUT_BYTES", &cfg.MaxToolOutputBytes)
@@ -302,8 +375,14 @@ func (c Config) Validate() error {
 			return fmt.Errorf("providers.%s: unknown tool_mode %q (want native or text)", name, pc.ToolMode)
 		}
 	}
+	if c.ContextScope != "" && !slices.Contains(ContextScopes, c.ContextScope) {
+		return fmt.Errorf("unknown context_scope %q (want full, chat, goal or none)", c.ContextScope)
+	}
 	if c.MaxTurns <= 0 {
 		return fmt.Errorf("max_turns must be positive")
+	}
+	if c.Team.MaxRounds < 0 || c.Team.MaxCostUSD < 0 || c.Team.MaxTokens < 0 {
+		return fmt.Errorf("team limits must not be negative")
 	}
 	return nil
 }
@@ -360,20 +439,37 @@ func defaultDataDir() string { return branding.Current().DataHome() }
 type State struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
+	// RoleModels maps a role to the model chosen with /roles.
+	RoleModels map[string]string `json:"role_models,omitempty"`
+	// TeamRoles is the /team line-up chosen with /roles.
+	TeamRoles []string `json:"team_roles,omitempty"`
 }
 
 // ApplyState overlays the remembered provider/model unless config file or
-// environment pinned the provider explicitly.
+// environment pinned the provider explicitly, and the remembered role models
+// and team line-up except where the config file sets them.
 func (c *Config) ApplyState() {
-	if c.providerPinned {
-		return
-	}
 	b, err := os.ReadFile(c.StatePath())
 	if err != nil {
 		return
 	}
 	var s State
-	if json.Unmarshal(b, &s) != nil || s.Provider == "" {
+	if json.Unmarshal(b, &s) != nil {
+		return
+	}
+	for role, model := range s.RoleModels {
+		if c.Roles[role].Model != "" {
+			continue
+		}
+		if c.RoleModels == nil {
+			c.RoleModels = map[string]string{}
+		}
+		c.RoleModels[role] = model
+	}
+	if !c.teamRolesPinned && len(s.TeamRoles) > 0 {
+		c.TeamRoles = s.TeamRoles
+	}
+	if c.providerPinned || s.Provider == "" {
 		return
 	}
 	// Provider and model are remembered as a pair; mixing a remembered
@@ -387,7 +483,7 @@ func (c Config) SaveState() error {
 	if err := os.MkdirAll(c.DataDir, 0o755); err != nil {
 		return err
 	}
-	b, err := json.Marshal(State{Provider: c.Provider, Model: c.Model})
+	b, err := json.Marshal(State{Provider: c.Provider, Model: c.Model, RoleModels: c.RoleModels, TeamRoles: c.TeamRoles})
 	if err != nil {
 		return err
 	}

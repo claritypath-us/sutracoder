@@ -81,6 +81,7 @@ brand/
 │   ├── init.md       # what /init asks for
 │   ├── compact.md    # the history summarizer's instructions
 │   └── skills.md     # preamble of the skills list
+├── roles/            # agent roles: coder, tester, documenter, reviewer
 ├── skills/
 │   └── code-review/SKILL.md
 └── commands/
@@ -111,8 +112,9 @@ line. In summary:
 | `instructions` | `file_names`, `global_file`, `max_file_bytes`, `max_total_bytes`, `max_mention_bytes` | Which per-directory instruction files are read (`AGENTS.md`, then `CLAUDE.md`), the global one, and size caps. |
 | `commands` | `bundled`, `project_dirs`, `global_dirs` | Where markdown slash commands come from. |
 | `skills` | `enabled`, `bundled`, `project_dirs`, `global_dirs`, `allow`, `deny`, `max_bytes` | The skills feature ([below](#skills)). |
+| `roles` | `bundled`, `project_dirs`, `global_dirs` | Where the agent roles of `/team` and `/review` come from (`<role>.md`). |
 | `tools` | `read_default_lines`, `grep_max_results`, `glob_max_results`, `ls_max_entries`, `max_checkpoints`, `skip_dirs`, `shell_confirm_patterns` | Tool output caps, the folders searches skip, and extra shell commands that always need confirmation. |
-| `agent` | `compact_ratio`, `compact_keep_recent`, `provider_retries`, `prune_ratio`, `prune_protect_ratio`, `task_max_turns`, `optimize_min_chars` | When old tool output is pruned and history compacted, how often transient errors are retried, the sub-agent turn limit (0 removes the `task` tool), and the shortest prompt the optimizer rewrites. |
+| `agent` | `compact_ratio`, `compact_keep_recent`, `provider_retries`, `prune_ratio`, `prune_protect_ratio`, `task_max_turns`, `optimize_min_chars`, `team_roles`, `team_max_rounds`, `team_max_cost_usd`, `team_max_tokens` | When old tool output is pruned and history compacted, how often transient errors are retried, the sub-agent turn limit (0 removes the `task` tool), the shortest prompt the optimizer rewrites, the roles `/team` runs by default, and the default limits of a `/team` or `/review` run. |
 
 The user config stays TOML (`config.toml`); `brand.yaml` sets its defaults.
 

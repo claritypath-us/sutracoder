@@ -159,6 +159,16 @@ skills:
   # Size cap on a loaded SKILL.md / resource file.
   max_bytes: 65536
 
+roles:
+  # Ship the agent roles in the brand's roles/ folder (coder, tester,
+  # documenter, reviewer), used by /team and /review.
+  bundled: true
+  # Folders holding <role>.md. Project first.
+  project_dirs:
+    - "{{project_dir}}/roles"
+  global_dirs:
+    - "{{config_home}}/roles"
+
 tools:
   read_default_lines: 2000
   grep_max_results: 200
@@ -191,3 +201,12 @@ agent:
   task_max_turns: 25
   # The prompt optimizer only rewrites prompts at least this long.
   optimize_min_chars: 400
+  # Roles /team runs by default. Users change it per run with +role / -role,
+  # or for good with /roles and config.toml [team].
+  team_roles: [coder, tester, reviewer, documenter]
+  # Limits of one /team or /review run (config.toml [team] overrides them):
+  # how many rounds of checks may fail, and the spend and tokens after which the
+  # run stops (0 = no limit).
+  team_max_rounds: 3
+  team_max_cost_usd: 2.0
+  team_max_tokens: 4000000

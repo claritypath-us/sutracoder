@@ -20,7 +20,7 @@ Features:
   - streaming markdown, collapsible reasoning and tool output, colored diffs
   - plan sidebar and inline approvals
   - live status bar showing context %, cost and mode
-- **Token-frugal by design:** old tool output is pruned before anything is summarized, unchanged files are never re-sent, shell output is cleaned of escape codes and repeats, Anthropic prompt caching uses all four breakpoints, and an optional prompt optimizer (`/optimize`) rewrites long prompts. `/cost` and the status bar show the tokens saved.
+- **Token-frugal by design:** old tool output is pruned before anything is summarized, unchanged files are never re-sent, shell output is cleaned of escape codes and repeats, Anthropic prompt caching uses all four breakpoints, `/context` lets you leave earlier conversation out of a message, and an optional prompt optimizer (`/optimize`) rewrites long prompts. `/cost` and the status bar show the tokens saved.
 - **Goals and multi-tasking:** `/queue` runs goals one after another, `/goal` and `/plan` show progress, and the `task` tool hands research to read-only sub-agents so only their answers enter the main context.
 - **Provider picker:** `/connect` lists providers, asks for a missing API key, checks it, and saves it (owner-only file).
 - **Headless mode:** `sutracoder -p "…"` for scripts and pipes.
@@ -93,6 +93,9 @@ in `~/.local/share/sutracoder/state.json`.
 | `/model [id \| prov/id]` | pick (no argument) or switch the model |
 | `/models [tools] [name] [filter]` | list served models, tool support first then cheapest (`tools` hides no-tools models, `name` sorts alphabetically) |
 | `/models refresh` | re-download the models.dev catalog |
+| `/team [+role \| -role]... <goal>` | separate agents code, test, review and document it; `+role` / `-role` changes the pipeline |
+| `/review [files or question]` | fresh-eyes, read-only review of uncommitted changes |
+| `/roles [name [on \| off \| provider/model \| default]]` | list agent roles, set the model one uses, or put it in or out of the usual team |
 | `/toolmode [native\|text]` | choose the tool-calling protocol |
 | `/mode [autonomous\|supervised]` | choose the approval mode |
 | `/auth [set\|remove] [prov]` (`/logout`) | check, enter or delete a key (never printed) |
@@ -104,6 +107,7 @@ in `~/.local/share/sutracoder/state.json`.
 | `/undo` | revert file edits from the last message |
 | `/compact` | summarize older history to free up context |
 | `/cost` (`/tokens`) | token usage, cache hit rate, tokens saved, estimated spend |
+| `/context [full\|chat\|goal\|none] [message]` | show what fills the context, or send less of the earlier conversation |
 | `/optimize [on\|off]` | rewrite long prompts into fewer tokens before sending |
 | `/diff [path]` | `git diff` of the workspace |
 | `/export [file]` | write the transcript to markdown |
@@ -216,6 +220,21 @@ accepted. It never goes into `config.toml`.
 The `api_key` and header values in the config accept secret references:
 `env:NAME`, `$NAME`, `vault:context/KEY`, or `vault:KEY` (which tries the
 configured contexts).
+
+### Several agents: `/team` and `/review`
+
+`/review` has a read-only agent with a fresh context look at your uncommitted
+changes. `/team <goal>` runs separate agents in turn: a **coder**, a **tester**
+that must run tests and may only edit test files, a **reviewer** that checks the
+change against the goal and can't edit anything, and a **documenter** that may
+only edit docs. Defects go back to the coder, for up to 3 rounds, and the run
+stops at a spending limit ($2 by default). Change the pipeline for one run with
+`/team -documenter fix the login bug` or `/team +security …` (a role of your
+own), or for good with `/roles reviewer off`. Normal messages never use these
+agents. Give the tester another model so it doesn't
+share the coder's blind spots: `/roles tester deepinfra/deepseek-ai/DeepSeek-V4-Flash`.
+Roles are markdown files you can edit; see the
+[user guide](docs/USER_GUIDE.md#22-agent-roles-team-and-review).
 
 ### Small local models: text tool mode
 

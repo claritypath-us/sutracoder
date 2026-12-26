@@ -422,11 +422,11 @@ func (a *App) cmdOptimize(args []string, _ string) (string, bool) {
 	}
 	state := "off"
 	if a.cfg.OptimizePrompts {
-		state = fmt.Sprintf("on — prompts of %d+ characters are rewritten to fewer tokens before sending", optimizeMinChars())
+		state = fmt.Sprintf("on — prompts of %d+ characters are rewritten to fewer tokens before sending, by %s", optimizeMinChars(), optimizerName(a.cfg.OptimizeModel))
 	}
 	msg := "prompt optimizer " + state
 	if a.optSaved > 0 {
-		msg += fmt.Sprintf(" · saved ~%s tokens so far (optimizer cost %s)", kTokens(a.optSaved), kTokens(a.optUsage.PromptTokens+a.optUsage.CompletionTokens))
+		msg += fmt.Sprintf(" · saved ~%s tokens so far (optimizer used %s)", kTokens(a.optSaved), kTokens(a.optUsage.PromptTokens+a.optUsage.CompletionTokens))
 	}
 	return msg, false
 }
@@ -437,65 +437,6 @@ func optimizeMinChars() int {
 		return n
 	}
 	return 400
-}
-
-// optimizePrompt rewrites text into fewer tokens with a tool-less call when
-// the optimizer is on and text is long enough. It returns text unchanged on
-// any failure, when the rewrite is not meaningfully shorter, or when it
-// dropped an @mention or fenced code block (those must survive verbatim).
-func (a *App) optimizePrompt(ctx context.Context, text string) string {
-	a.mu.Lock()
-	on := a.cfg.OptimizePrompts
-	prov := a.prov
-	model := a.cfg.Model
-	a.mu.Unlock()
-	sys := strings.TrimSpace(branding.Current().OptimizePrompt)
-	if !on || prov == nil || sys == "" || len(text) < optimizeMinChars() {
-		return text
-	}
-	a.emit(agent.Event{Kind: agent.EventState, State: agent.StateThinking})
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	resp, err := prov.Complete(cctx, provider.Request{
-		Messages:  []provider.Message{{Role: provider.RoleSystem, Content: sys}, {Role: provider.RoleUser, Content: text}},
-		Model:     model,
-		MaxTokens: len(text)/3 + 128,
-	}, nil)
-	if err != nil {
-		a.log.Info("prompt optimizer skipped", "err", err)
-		return text
-	}
-	a.mu.Lock()
-	a.optUsage = a.optUsage.Add(resp.Usage)
-	a.mu.Unlock()
-	out := strings.TrimSpace(resp.Message.Content)
-	before, after := len(text)/4, len(out)/4
-	if out == "" || resp.Truncated() || after >= before*9/10 || !keepsVerbatim(text, out) {
-		return text
-	}
-	a.mu.Lock()
-	a.optSaved += before - after
-	a.mu.Unlock()
-	a.emit(agent.Event{Kind: agent.EventSystem, Text: fmt.Sprintf("✂ prompt optimized ~%s → ~%s tokens (−%d%%): %s",
-		kTokens(before), kTokens(after), (before-after)*100/max(before, 1), firstLine(out, 80))})
-	return out
-}
-
-// keepsVerbatim reports whether every @mention and fenced code block of the
-// original survives in the rewrite.
-func keepsVerbatim(orig, rewrite string) bool {
-	for _, m := range mentionRe.FindAllStringSubmatch(orig, -1) {
-		if !strings.Contains(rewrite, "@"+m[2]) {
-			return false
-		}
-	}
-	parts := strings.Split(orig, "```")
-	for i := 1; i < len(parts); i += 2 {
-		if !strings.Contains(rewrite, strings.TrimSpace(parts[i])) {
-			return false
-		}
-	}
-	return true
 }
 
 // ---- sub-agents (task tool) ----

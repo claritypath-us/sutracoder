@@ -102,10 +102,17 @@ func projectDirs(root string) []string {
 // instructions for a new or resumed session.
 func (a *App) systemPrompt() string {
 	a.mu.Lock()
-	base := a.opts.SystemPrompt
+	base, model := a.opts.SystemPrompt, a.cfg.Model
+	a.mu.Unlock()
+	return a.composePrompt(base, model)
+}
+
+// composePrompt appends the environment, skills and project instructions to
+// base, for the session or a role running on model.
+func (a *App) composePrompt(base, model string) string {
+	a.mu.Lock()
 	root := a.engine.Root
 	extra := a.cfg.Instructions
-	model := a.cfg.Model
 	shell := config.ResolveShell(a.cfg.Shell)
 	a.mu.Unlock()
 

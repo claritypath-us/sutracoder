@@ -115,6 +115,10 @@ type Loop struct {
 	fabricationNudges int
 	// lastReasoning is the chain-of-thought of the current assistant turn.
 	lastReasoning string
+	// scope is how much earlier conversation runs send; scoped is set while
+	// a run works with less than all of it.
+	scope  string
+	scoped *scopedRun
 }
 
 // New builds a Loop. A nil sink or store is tolerated (events dropped / no
@@ -327,6 +331,16 @@ func (l *Loop) Continue(ctx context.Context, userInput string) error {
 	m := provider.Message{Role: provider.RoleUser, Content: userInput}
 	l.messages = append(l.messages, m)
 	l.persistMessage(m, nil)
+	return l.runScoped(ctx, len(l.messages)-1)
+}
+
+// runScoped runs with the earlier conversation narrowed to the chosen scope;
+// i is the index of the message being answered.
+func (l *Loop) runScoped(ctx context.Context, i int) error {
+	if saved := l.beginScope(i); l.scoped != nil {
+		defer l.endScope()
+		l.emit(Event{Kind: EventSystem, Text: fmt.Sprintf("context %s: ~%s tokens of earlier conversation left out", l.scope, fmtTokens(saved))})
+	}
 	return l.run(ctx)
 }
 
@@ -335,7 +349,7 @@ func (l *Loop) Retry(ctx context.Context) error {
 	for i := len(l.messages) - 1; i > 0; i-- {
 		if l.messages[i].Role == provider.RoleUser {
 			l.messages = l.messages[:i+1]
-			return l.run(ctx)
+			return l.runScoped(ctx, i)
 		}
 	}
 	return fmt.Errorf("nothing to retry")

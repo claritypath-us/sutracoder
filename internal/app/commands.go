@@ -67,9 +67,13 @@ func builtinCommands() []*Command {
 		{Name: "queue", Aliases: []string{"next"}, Args: "[goal | run | clear | drop <n>]", Desc: "queue goals to run one after another", run: (*App).cmdQueue},
 		{Name: "goal", Desc: "show the current goal, plan and queue", run: (*App).cmdGoal},
 		{Name: "plan", Aliases: []string{"todo"}, Desc: "show the agent's checklist", run: (*App).cmdPlan},
+		{Name: "team", Args: "[+role | -role]... <goal>", Desc: "code, test, review and document a goal with separate agents", IdleOnly: true, run: (*App).cmdTeam},
+		{Name: "review", Args: "[files or question]", Desc: "fresh-eyes review of uncommitted changes (read-only)", IdleOnly: true, run: (*App).cmdReview},
+		{Name: "roles", Args: "[name [on | off | provider/model | default]]", Desc: "list agent roles, set a role's model or its place in /team", IdleOnly: true, run: (*App).cmdRoles},
 		{Name: "undo", Desc: "revert file edits from the last message", IdleOnly: true, run: (*App).cmdUndo},
 		{Name: "compact", Aliases: []string{"summarize"}, Desc: "summarize older history to free context", IdleOnly: true, run: (*App).cmdCompact},
 		{Name: "cost", Aliases: []string{"usage", "tokens"}, Desc: "token usage, savings and estimated spend", run: (*App).cmdCost},
+		{Name: "context", Args: "[full|chat|goal|none] [message]", Desc: "show what fills the context, or send less of it", IdleOnly: true, run: (*App).cmdContext},
 		{Name: "optimize", Args: "[on|off]", Desc: "rewrite long prompts into fewer tokens before sending", run: (*App).cmdOptimize},
 		{Name: "diff", Args: "[path]", Desc: "show git diff of the workspace", run: (*App).cmdDiff},
 		{Name: "export", Args: "[file]", Desc: "write the session transcript to markdown", run: (*App).cmdExport},
@@ -497,6 +501,7 @@ func (a *App) resetSession() {
 	a.shellContext = nil
 	a.sessionAllow = map[string]bool{}
 	a.optSaved, a.optUsage = 0, provider.Usage{}
+	a.sideUsage, a.sideCost, a.sideUnpriced = provider.Usage{}, 0, false
 	a.mu.Unlock()
 	a.engine.ResetSession()
 	a.notifyEvent(agent.Event{Kind: agent.EventPlanUpdated})
@@ -620,10 +625,13 @@ func (a *App) cmdCost(_ []string, _ string) (string, bool) {
 	fmt.Fprintf(&b, "  output  %s tokens\n", kTokens(u.CompletionTokens))
 	fmt.Fprintf(&b, "  context %s / %s\n", kTokens(s.ContextTokens), kTokens(s.ContextLimit))
 	if s.SavedTokens > 0 {
-		fmt.Fprintf(&b, "  saved   ~%s tokens kept out of context (pruning, compaction, skipped re-reads, optimizer)\n", kTokens(s.SavedTokens))
+		fmt.Fprintf(&b, "  saved   ~%s tokens kept out of context (pruning, compaction, skipped re-reads, /context, optimizer)\n", kTokens(s.SavedTokens))
 	}
 	if s.Priced {
 		fmt.Fprintf(&b, "  cost    ≈ $%.4f (models.dev list prices)", s.CostUSD)
+		if s.CostPartial {
+			b.WriteString(", plus models without a listed price")
+		}
 	} else {
 		b.WriteString("  cost    unknown (no catalog price for this model — local models are free)")
 	}

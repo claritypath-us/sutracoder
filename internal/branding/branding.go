@@ -158,9 +158,9 @@ type Instructions struct {
 	MaxMentionBytes int `yaml:"max_mention_bytes"`
 }
 
-// SearchDirs configures where markdown commands or skills are found.
+// SearchDirs configures where markdown commands, skills or roles are found.
 type SearchDirs struct {
-	// Bundled ships the brand folder's own commands/ or skills/.
+	// Bundled ships the brand folder's own commands/, skills/ or roles/.
 	Bundled bool `yaml:"bundled"`
 	// ProjectDirs are workspace-relative folders, scanned first.
 	ProjectDirs []string `yaml:"project_dirs"`
@@ -244,6 +244,13 @@ type Agent struct {
 	TaskMaxTurns int `yaml:"task_max_turns"`
 	// OptimizeMinChars is the shortest prompt the optimizer rewrites.
 	OptimizeMinChars int `yaml:"optimize_min_chars"`
+	// TeamRoles is the user's default [team] roles, in running order.
+	TeamRoles []string `yaml:"team_roles"`
+	// TeamMaxRounds, TeamMaxCostUSD and TeamMaxTokens seed the user's [team]
+	// limits for /team and /review.
+	TeamMaxRounds  int     `yaml:"team_max_rounds"`
+	TeamMaxCostUSD float64 `yaml:"team_max_cost_usd"`
+	TeamMaxTokens  int     `yaml:"team_max_tokens"`
 }
 
 // Preset is one built-in provider from providers.yaml.
@@ -314,6 +321,7 @@ type Brand struct {
 	Instructions Instructions `yaml:"instructions"`
 	Commands     SearchDirs   `yaml:"commands"`
 	Skills       Skills       `yaml:"skills"`
+	Roles        SearchDirs   `yaml:"roles"`
 	Tools        Tools        `yaml:"tools"`
 	Agent        Agent        `yaml:"agent"`
 
@@ -585,6 +593,8 @@ func (b *Brand) finish() error {
 	expandAll(r, b.Commands.GlobalDirs)
 	expandAll(r, b.Skills.ProjectDirs)
 	expandAll(r, b.Skills.GlobalDirs)
+	expandAll(r, b.Roles.ProjectDirs)
+	expandAll(r, b.Roles.GlobalDirs)
 
 	b.Logo = strings.TrimRight(b.Splash.Logo, "\n")
 	if b.Splash.LogoFile != "" {

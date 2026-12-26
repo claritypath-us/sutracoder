@@ -258,6 +258,12 @@ const compactionMarker = "context_compaction"
 // counted twice. On resume, rebuildMessages restarts the conversation at the
 // marker, reproducing exactly what the model saw.
 func (l *Loop) persistCompaction(summary *provider.Message, tail []provider.Message) {
+	if l.scoped != nil {
+		// Only the short list was compacted. endScope stores the result
+		// together with the history that was left out.
+		l.scoped.start, l.scoped.compacted = 1, true
+		return
+	}
 	id := l.SessionID()
 	if l.store == nil || id == "" {
 		return

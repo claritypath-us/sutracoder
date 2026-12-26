@@ -26,6 +26,7 @@ For a one-page overview, see the [README](../README.md).
 19. [Moving over from opencode](#19-moving-over-from-opencode)
 20. [Skills](#20-skills)
 21. [White-labelling](#21-white-labelling)
+22. [Agent roles: /team and /review](#22-agent-roles-team-and-review)
 
 ---
 
@@ -266,6 +267,10 @@ run first with `Esc`.
 |---|---|
 | `/mode [autonomous\|supervised]` | Show or set the approval mode; see [section 14](#14-safety-and-approvals). **idle** |
 | `/thinking` | Show or hide the model's reasoning in the transcript. |
+| `/team [+role \| -role]... <goal>` | Separate agents code, test, review and document a goal; see [section 22](#22-agent-roles-team-and-review). **idle** |
+| `/review [files or question]` | Read-only review of your uncommitted changes by an agent with a fresh context. **idle** |
+| `/roles [name [on \| off \| provider/model \| default]]` | List agent roles, set the model one uses, or put it in or out of the usual team (remembered). **idle** |
+| `/context [full\|chat\|goal\|none] [message]` | Show what fills the context, or send less of it; see [section 10](#sending-less-context). **idle** |
 | `/optimize [on\|off]` | Toggle the prompt optimizer; see [section 10](#token-savings). |
 | `/workspace [path]` | Show or change the workspace root. Alias: `/cd`. **idle** |
 | `/config` | Show the effective configuration and where it was loaded from. |
@@ -485,7 +490,12 @@ A missing config file is fine. A complete, commented example is in
 | `vault_contexts` | `["sutracoder", "default"]` | vault contexts to search for keys |
 | `instructions` | `[]` | extra instruction files appended to the system prompt |
 | `show_thinking` | `true` | show model reasoning in the transcript |
+| `context_scope` | `"full"` | how much earlier conversation each message sends: `full`, `chat`, `goal` or `none` (`/context`) |
 | `optimize_prompts` | `false` | rewrite long prompts into fewer tokens before sending (`/optimize`) |
+| `optimize_model` | `"local"` | what rewrites them: `"local"`, `"session"` or a `"provider/model"` |
+| `[team]` `roles` | `["coder", "tester", "reviewer", "documenter"]` | who `/team` runs ([section 22](#22-agent-roles-team-and-review)) |
+| `[team]` `max_rounds`, `max_cost_usd`, `max_tokens` | `3`, `2.0`, `4000000` | limits of one `/team` or `/review` run ([section 22](#22-agent-roles-team-and-review)); `0` = no limit on cost or tokens |
+| `[roles.<name>]` `model`, `max_turns` | | overrides for an agent role |
 
 ### Provider tables
 
@@ -645,13 +655,50 @@ sutracoder saves tokens like this:
   the answer.
 - **Prompt optimizer** (off by default). With `/optimize on`, or
   `optimize_prompts = true` in the config, any prompt of 400 or more characters
-  is first rewritten by the model into a shorter version with the same
-  meaning. The rewrite is used only if it's at least 10% shorter and keeps
-  every `@file` mention and code block. The transcript shows the before and
-  after token counts.
+  is first rewritten into a shorter version with the same meaning. By default a
+  **local model** does this (llama.cpp first, then Ollama), so you don't pay
+  twice; if none is running, your message is sent as typed. `optimize_model` in
+  the config changes this: `"local"`, `"session"` (the session's own model), or
+  a `"provider/model"`. The rewrite is used only if it's at least 10% shorter and
+  keeps every `@file` mention, code block, path, number and identifier. The
+  transcript shows the token counts before and after. The first use can take a while when the
+  local server has to load its model.
 
 `/cost` shows the estimated tokens saved, which the status bar also shows
 (`⇣12.3k saved`), along with the cache hit rate.
+
+### Sending less context
+
+A model remembers nothing between calls, so every agent sends the whole
+conversation again with each step. One message can take twenty steps. Most of what
+is sent is old tool output: files read and commands run for earlier messages.
+
+`/context` shows how big each part is. When a message doesn't need all of it,
+choose what to send:
+
+| Scope | Earlier conversation sent |
+|---|---|
+| `full` | everything (default) |
+| `chat` | your messages and the final answers, no tool output |
+| `goal` | only the session's first message |
+| `none` | nothing |
+
+```
+/context none write a .gitignore for a Go project   # this message only
+/context chat                                       # every message from now on
+/context full                                       # back to everything
+```
+
+Nothing is deleted: a later `full` message sees it all, including what the
+narrowed messages did. The system prompt, project instructions and tools are
+always sent, and the steps of the current message always see each other. To use
+a scope in every session, set `context_scope` in the config.
+
+`chat` suits most long sessions. The model may have to read a file again, which
+is usually cheaper than sending it with every step. With `goal` and `none`, say
+everything the model needs in the message: "fix that" means nothing to it.
+Changing what is sent also means the provider's cache misses once, so on a short
+conversation the saving can be nothing. For unrelated work, `/new` is simpler.
 
 ### Limits per message
 
@@ -694,7 +741,7 @@ is the message that gets sent.
 
 So the commands you already have for opencode and Claude Code work as they are.
 
-**File format** (`.sutracoder/commands/review.md`):
+**File format** (`.sutracoder/commands/check.md`):
 
 ```markdown
 ---
@@ -709,8 +756,11 @@ Focus especially on: $ARGUMENTS
 - The optional `description` is shown in `/help` and in completion.
 - A file in a subfolder, such as `git/commit.md`, becomes `/git:commit`.
 
-Use it like any other command, for example `/review internal/parse/parser.go`,
+Use it like any other command, for example `/check internal/parse/parser.go`,
 and reload after editing with `/commands`.
+
+Built-in commands win over custom ones of the same name, so a custom command
+called `review`, `team` or `roles` needs another name.
 
 ## 13. Headless mode and scripting
 
@@ -851,6 +901,7 @@ actual call; this happens at most twice per message.
 | `~/.config/sutracoder/config.toml` | your config |
 | `~/.config/sutracoder/AGENTS.md` | global instructions |
 | `~/.config/sutracoder/commands/` | your custom commands |
+| `~/.config/sutracoder/roles/`, `.sutracoder/roles/` | your agent roles, global and per project ([section 22](#22-agent-roles-team-and-review)) |
 | `~/.config/sutracoder/skills/` | your skills ([section 20](#20-skills)) |
 | `~/.config/sutracoder/brand/` | a brand override, picked up automatically ([section 21](#21-white-labelling)) |
 | `.sutracoder/commands/`, `.sutracoder/skills/` | project commands and skills |
@@ -944,3 +995,132 @@ placing it at `~/.config/sutracoder/brand/`. `/config` shows which brand is
 active.
 
 See [WHITE_LABEL.md](WHITE_LABEL.md) for the full reference.
+
+## 22. Agent roles: /team and /review
+
+A **role** is a separate agent with its own instructions, model and
+permissions. It starts with a fresh context: it sees the goal and the files, not
+your conversation or the other agents' reasoning. Roles only work in `/team` and
+`/review`. A normal message always goes to the one main agent, whatever you set
+up here.
+
+### `/review`
+
+`/review` gives your uncommitted changes to the **reviewer**, which can read the
+workspace but not change it or run commands. Add files or a question to steer
+it: `/review is the retry logic in client.go safe?`. It is also told the goal of
+the session, if there is one. The findings are attached
+to your next message, so you can answer with "fix the first two".
+
+### `/team <goal>`
+
+1. The **coder** makes the change and runs the existing tests.
+2. The **tester** gets the goal and the list of changed files, writes and runs
+   its own tests, and ends with a pass or fail verdict. A pass without having run
+   anything doesn't count.
+3. The **reviewer** reads the change and checks it against the goal. It fails the
+   work only for something that must be fixed; smaller findings are in the result.
+4. On a fail from either, the report goes back to the coder, then the checks
+   start again from the tester. After `max_rounds` (3) failed rounds the run stops
+   and says so.
+5. After both pass, the **documenter** updates the docs.
+
+The roles work one at a time in your workspace, not on a copy. When the run
+ends you get the outcome, the changed files and the cost, and the result is
+attached to your next message. `/diff` shows the changes. `/undo` reverts what
+all the roles edited in one step, but not changes made by shell commands. You
+can't steer a team while it works: use `/queue` for a follow-up, or `/stop`.
+
+#### Changing the pipeline
+
+`+role` and `-role` before the goal change one run:
+
+```
+/team add CSV export                      # coder → tester → reviewer → documenter
+/team -documenter fix the login bug       # leave a role out
+/team +security add file uploads          # add a role of your own
+/team -coder the CSV export from today    # check and document existing work
+/team -- -v prints the version            # a goal that starts with - or +
+```
+
+`/roles reviewer off` changes the usual team and is remembered; `/roles reviewer
+on` puts it back. The order you type roles in doesn't matter: the coder goes
+first, then the checks, then the documenter. Without a coder, a failed check
+ends the run, because nobody can fix it. Without a tester or reviewer, the result
+says that the work was not checked.
+
+A pass is good evidence, not proof. Read the diff before you ship it.
+
+### Permissions
+
+| Role | Edit files | Run commands |
+|---|---|---|
+| `coder` | any | yes |
+| `tester` | test files only | yes |
+| `documenter` | `*.md`, `*.mdx`, `*.rst`, `docs/` | no |
+| `reviewer` | none | no |
+
+The file limits are enforced on the edit tools. A shell command can still write
+anywhere, so sutracoder compares the workspace before and after each role and
+warns you about files a role changed outside its limits. Supervised mode and
+the confirmations for dangerous commands apply to roles too.
+
+### Models and limits
+
+Roles use the session's model unless you choose another. A different model for
+the tester is worth it, because it won't share the coder's blind spots:
+
+```
+/roles                                                   # list roles and models
+/roles tester deepinfra/deepseek-ai/DeepSeek-V4-Flash    # remembered
+/roles tester default                                    # back to the session's
+```
+
+Always write the model as `provider/model`. The same can go in the config, which
+wins over a remembered choice the next time you start:
+
+```toml
+[roles.tester]
+model = "deepinfra/deepseek-ai/DeepSeek-V4-Flash"
+
+[team]
+roles = ["coder", "tester", "reviewer", "documenter"]
+max_rounds = 3
+max_cost_usd = 2.0     # the run stops here; 0 = no limit
+max_tokens = 4000000   # also covers models without a known price
+```
+
+The run can pass a limit by the one call already in progress. `/cost` includes
+what roles spend, priced at each model's own rate.
+
+### Your own roles
+
+Copy a file from `brand/roles/` in the repo to `~/.config/sutracoder/roles/` (or
+`.sutracoder/roles/` in a project) and edit it. A file with the same name
+replaces the built-in role:
+
+```markdown
+---
+description: tries to break a change by writing and running tests
+model: deepinfra/deepseek-ai/DeepSeek-V4-Flash   # optional
+tools: [read, edit, shell]                       # read is always on
+stage: check                                     # when /team runs it
+write: ["**/*_test.go", "**/testdata/**"]        # optional: only these files
+max_turns: 40
+---
+Instructions for the role…
+```
+
+A mistake in a role file is reported and stops the run; the built-in role is not
+used in its place.
+
+A file with a new name is a new role. Its `stage` says when `/team` runs it, once
+you add it with `+name` or `/roles name on`:
+
+| `stage` | When | Notes |
+|---|---|---|
+| `code` | first | needs `edit`; one per team |
+| `check` | after the coder, tests before reviews | asked for a pass or fail verdict; with `shell` it must run something |
+| `finish` | once every check has passed | limit its files with `write`: nobody checks its work |
+
+A role without a `stage` can't join a team.

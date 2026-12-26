@@ -47,6 +47,8 @@ type Status struct {
 	CostUSD float64
 	// Priced reports whether CostUSD is backed by catalog prices.
 	Priced bool
+	// CostPartial reports that some models used have no known price.
+	CostPartial bool
 }
 
 // Options configures a new App.
@@ -102,9 +104,20 @@ type App struct {
 	// stops it after a failed or stopped run.
 	queue       []string
 	queuePaused bool
-	// optSaved and optUsage account for the prompt optimizer.
+	// optSaved and optUsage account for the prompt optimizer (its usage is
+	// also in sideUsage).
 	optSaved int
 	optUsage provider.Usage
+	// opt caches the optimizer's model lookup.
+	opt optimizerModel
+	// sideUsage and sideCost total what ran outside the main conversation
+	// (roles, the optimizer), priced per model. sideUnpriced marks that some
+	// of it has no known price.
+	sideUsage    provider.Usage
+	sideCost     float64
+	sideUnpriced bool
+	// rolesActive is set while /team or /review roles run.
+	rolesActive bool
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -275,6 +288,8 @@ func (a *App) Status() Status {
 		SavedTokens: a.optSaved, Queued: len(a.queue),
 	}
 	loop, info, has := a.loop, a.modelInfo, a.hasInfo
+	side, sideCost := a.sideUsage, a.sideCost
+	s.CostPartial = a.sideUnpriced
 	a.mu.Unlock()
 	if loop != nil {
 		st := loop.Stats()
@@ -284,19 +299,16 @@ func (a *App) Status() Status {
 			s.ContextLimit = st.ContextLimit
 		}
 	}
-	s.Usage = s.Usage.Add(a.optUsageSnapshot())
 	if has && (info.Cost.Input > 0 || info.Cost.Output > 0) {
 		s.Priced = true
 		s.CostUSD = info.CostUSD(s.Usage.PromptTokens, s.Usage.CompletionTokens, s.Usage.CacheReadTokens, s.Usage.CacheWriteTokens)
 	}
+	s.Usage = s.Usage.Add(side)
+	if sideCost > 0 {
+		s.Priced = true
+		s.CostUSD += sideCost
+	}
 	return s
-}
-
-// optUsageSnapshot returns the prompt optimizer's usage for this session.
-func (a *App) optUsageSnapshot() provider.Usage {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.optUsage
 }
 
 func (a *App) currentLoop() *agent.Loop {
@@ -311,7 +323,11 @@ func (a *App) currentLoop() *agent.Loop {
 // command; otherwise it interjects into a running loop, continues the
 // session when idle, or starts a fresh one (connecting first if needed).
 // It returns immediately; work runs in the background.
-func (a *App) Submit(text string) {
+func (a *App) Submit(text string) { a.submit(text, "") }
+
+// submit is Submit with a context scope for this message only ("" = the
+// usual one).
+func (a *App) submit(text, scope string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
@@ -323,7 +339,12 @@ func (a *App) Submit(text string) {
 	a.mu.Lock()
 	if a.running {
 		loop := a.loop
+		roles := a.rolesActive
 		a.mu.Unlock()
+		if roles {
+			a.notify("not sent: roles are working and cannot be steered — /queue <message> sends it afterwards, /stop ends the run")
+			return
+		}
 		if loop != nil {
 			loop.Inject(a.expandMentions(text))
 			a.notify("↳ steering: delivered at the next step (use /queue to run it afterwards instead)")
@@ -335,6 +356,9 @@ func (a *App) Submit(text string) {
 	shellCtx := a.shellContext
 	a.shellContext = nil
 	loop := a.loop
+	if scope == "" {
+		scope = a.cfg.ContextScope
+	}
 	a.mu.Unlock()
 
 	// prepare optimizes the typed text (when enabled), then attaches
@@ -352,6 +376,7 @@ func (a *App) Submit(text string) {
 			if err := a.ensureConnected(ctx); err != nil {
 				return err
 			}
+			loop.SetContextScope(scope)
 			return loop.Continue(ctx, prepare(ctx))
 		})
 		return

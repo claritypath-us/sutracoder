@@ -175,7 +175,7 @@ func TestCustomCommandsAndMentions(t *testing.T) {
 	cfg := isolatedConfig(t)
 	dir := filepath.Join(cfg.Workspace, ".opencode", "command")
 	_ = os.MkdirAll(filepath.Join(dir, "git"), 0o755)
-	_ = os.WriteFile(filepath.Join(dir, "review.md"), []byte("---\ndescription: review code\n---\nReview $ARGUMENTS carefully"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "check.md"), []byte("---\ndescription: review code\n---\nReview $ARGUMENTS carefully"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "git", "msg.md"), []byte("Write a commit message"), 0o644)
 	_ = os.WriteFile(filepath.Join(cfg.Workspace, "notes.txt"), []byte("hello notes"), 0o644)
 	a := New(cfg, nil, nil, Options{})
@@ -187,7 +187,7 @@ func TestCustomCommandsAndMentions(t *testing.T) {
 		}
 	}
 	// Project commands first, then the brand's bundled ones (brand/commands).
-	if strings.Join(names, ",") != "git:msg=Write a commit message,review=review code,commit=draft a commit message for the staged changes" {
+	if strings.Join(names, ",") != "check=review code,git:msg=Write a commit message,commit=draft a commit message for the staged changes" {
 		t.Fatalf("custom commands = %v", names)
 	}
 	if got := expandTemplate("Review $ARGUMENTS carefully", "main.go", []string{"main.go"}); got != "Review main.go carefully" {

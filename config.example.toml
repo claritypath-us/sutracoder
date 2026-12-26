@@ -17,6 +17,21 @@ shell_timeout_sec = 120
 vault_contexts = ["sutracoder", "default"]
 instructions = []             # extra instruction files appended to the prompt
 show_thinking = true
+context_scope = "full"        # earlier conversation sent: "full", "chat", "goal" or "none"
+optimize_prompts = false      # rewrite long prompts into fewer tokens first
+optimize_model = "local"      # "local" (never a paid model), "session", or "provider/model"
+
+# Who /team runs, and the limits of one /team or /review run (0 = no limit on
+# cost or tokens).
+[team]
+roles = ["coder", "tester", "reviewer", "documenter"]
+max_rounds = 3
+max_cost_usd = 2.0
+max_tokens = 4000000
+
+# A different model for the tester, so it does not share the coder's blind spots.
+[roles.tester]
+model = "deepinfra/deepseek-ai/DeepSeek-V4-Flash"
 
 # Override a preset: point Ollama at a LAN box.
 [providers.ollama]
