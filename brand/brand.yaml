@@ -21,11 +21,11 @@ identity:
   name: sutracoder
   # display_name is how the product refers to itself (system prompt, splash).
   # Empty = name with a capital first letter.
-  display_name: ""
+  display_name: "sütra ⭗"
   # binary is the command name shown in usage/help text. Keep it in step with
   # .goreleaser.yaml (builds.binary) and the cmd/ directory you build.
   binary: "{{name}}"
-  tagline: ""
+  tagline: "OK. Now code!"
   description: a lean, provider-agnostic agentic coding CLI
   author: vish.ganapathy
   homepage: "https://claritypath.us"
@@ -68,8 +68,9 @@ splash:
   show_version: true
   # Credit line under the logo; empty hides it.
   credit: "A claritypath.us product. dev:{{author}}"
-  # Extra lines shown after the credit (e.g. a tagline or a support URL).
-  lines: []
+  # Extra lines shown after the credit (e.g. a support URL). Lines that come
+  # out empty are left out.
+  lines: ["{{display_name}}", "{{tagline}}"]
   # Input box placeholder and prompt marker.
   placeholder: "ask anything · /help for commands · !cmd runs shell · @file attaches"
   prompt: "› "

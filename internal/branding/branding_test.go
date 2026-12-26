@@ -16,7 +16,8 @@ func TestEmbeddedDefault(t *testing.T) {
 	}
 	checks := map[string][2]string{
 		"name":         {b.Identity.Name, "sutracoder"},
-		"display_name": {b.Identity.DisplayName, "Sutracoder"},
+		"display_name": {b.Identity.DisplayName, "sütra ⭗"},
+		"splash lines": {strings.Join(b.Splash.Lines, "|"), "sütra ⭗|OK. Now code!"},
 		"binary":       {b.Identity.Binary, "sutracoder"},
 		"env_prefix":   {b.EnvPrefix, "SUTRACODER"},
 		"config_dir":   {b.Paths.ConfigDir, "sutracoder"},
@@ -44,7 +45,7 @@ func TestEmbeddedDefault(t *testing.T) {
 	if len(b.Providers.Presets) != 17 {
 		t.Errorf("presets = %d, want 17", len(b.Providers.Presets))
 	}
-	if !strings.HasPrefix(b.SystemPrompt, "You are Sutracoder,") {
+	if !strings.HasPrefix(b.SystemPrompt, "You are sütra ⭗,") {
 		t.Errorf("system prompt not expanded: %q", b.SystemPrompt[:40])
 	}
 	if b.Defaults.MaxTurns != 100 || b.Defaults.MaxToolOutputBytes != 30720 || !b.Defaults.ShowThinking {
@@ -104,8 +105,8 @@ presets:
 	if b.Identity.DisplayName != "Acme" || b.EnvPrefix != "ACME" || b.Paths.ProjectDir != ".acme" || b.Paths.DBFile != "acme.db" {
 		t.Errorf("derived identity: %+v %q %+v", b.Identity, b.EnvPrefix, b.Paths)
 	}
-	if b.Logo != "ACME" || b.Splash.Credit != "by ACME Corp" {
-		t.Errorf("splash: logo %q credit %q", b.Logo, b.Splash.Credit)
+	if b.Logo != "ACME" || b.Splash.Credit != "by ACME Corp" || strings.Join(b.Splash.Lines, "|") != "Acme" {
+		t.Errorf("splash: logo %q credit %q lines %q", b.Logo, b.Splash.Credit, b.Splash.Lines)
 	}
 	if b.SystemPrompt != "I am Acme." {
 		t.Errorf("system prompt = %q", b.SystemPrompt)

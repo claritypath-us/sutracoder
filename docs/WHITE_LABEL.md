@@ -100,10 +100,10 @@ line. In summary:
 
 | Section | Keys | Controls |
 |---|---|---|
-| `identity` | `name`, `display_name`, `binary`, `tagline`, `description`, `author`, `homepage` | How the product names itself. `name` must be lower-case (`a-z 0-9 . _ -`). An empty `display_name` capitalises `name`. |
+| `identity` | `name`, `display_name`, `binary`, `tagline`, `description`, `author`, `homepage` | How the product names itself. `name` must be lower-case (`a-z 0-9 . _ -`). An empty `display_name` capitalises `name`. An override that changes `name` starts with an empty `display_name` and `tagline`. |
 | `env_prefix` | | Prefix of every env override (`<PREFIX>_PROVIDER`, …). Empty means upper-case `name`. |
 | `paths` | `config_dir`, `config_file`, `data_dir`, `project_dir`, `db_file`, `log_file`, `temp_prefix`, `export_prefix`, `credentials_file` | Folder names under `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`, the per-project folder, and file names. `credentials_file` (in the data dir, mode 0600) holds keys typed at the `/connect` prompt. |
-| `splash` | `logo`, `logo_file`, `show_version`, `credit`, `lines`, `placeholder`, `prompt`, `starting` | The opening screen: the wordmark (inline, or a file in the brand folder), the version, the credit line (empty hides it), extra lines, the input placeholder, the prompt marker, and the status text shown before anything connects. |
+| `splash` | `logo`, `logo_file`, `show_version`, `credit`, `lines`, `placeholder`, `prompt`, `starting` | The opening screen: the wordmark (inline, or a file in the brand folder), the version, the credit line (empty hides it), extra lines (stock: display name and tagline; empty ones are left out), the input placeholder, the prompt marker, and the status text shown before anything connects. |
 | `user_agent` | | User-Agent for catalog downloads. |
 | `vault_contexts` | | Default edgevault vault contexts searched for keys. |
 | `vault_env_file` | | Dotenv file read for `VAULT_URL`, `<PREFIX>_VAULT_TOKEN` and `VAULT_TOKEN` when they are not exported (stock `~/.config/sutracoder/vault.env`; `""` = environment only). |

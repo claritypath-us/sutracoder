@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -486,6 +487,9 @@ func load(layers []fs.FS, dir string) (*Brand, error) {
 	b := &Brand{layers: layers, Dir: dir}
 	// Decode the embedded (last) layer first, then each override on top.
 	for i := len(layers) - 1; i >= 0; i-- {
+		if err := b.overlayIdentity(layers[i]); err != nil {
+			return nil, err
+		}
 		if err := decodeInto(layers[i], BrandFile, b); err != nil {
 			return nil, err
 		}
@@ -509,6 +513,24 @@ func load(layers []fs.FS, dir string) (*Brand, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// overlayIdentity clears the display name and tagline inherited from the layer
+// below when a layer renames the product without setting its own: they belong
+// to the old name.
+func (b *Brand) overlayIdentity(layer fs.FS) error {
+	var o struct {
+		Identity struct {
+			Name string `yaml:"name"`
+		} `yaml:"identity"`
+	}
+	if err := decodeInto(layer, BrandFile, &o); err != nil {
+		return err
+	}
+	if o.Identity.Name != "" && o.Identity.Name != b.Identity.Name {
+		b.Identity.DisplayName, b.Identity.Tagline = "", ""
+	}
+	return nil
 }
 
 // decodeInto decodes name from fsys on top of out; a missing file is skipped.
@@ -588,6 +610,7 @@ func (b *Brand) finish() error {
 		*s = r.Replace(*s)
 	}
 	expandAll(r, b.Splash.Lines)
+	b.Splash.Lines = slices.DeleteFunc(b.Splash.Lines, func(s string) bool { return strings.TrimSpace(s) == "" })
 	expandAll(r, b.VaultContexts)
 	expandAll(r, b.Commands.ProjectDirs)
 	expandAll(r, b.Commands.GlobalDirs)
