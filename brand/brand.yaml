@@ -85,7 +85,7 @@ vault_contexts: ["{{name}}", default]
 # Dotenv file holding VAULT_URL and <PREFIX>_VAULT_TOKEN (this app's own token)
 # or VAULT_TOKEN (shared) when they are not exported
 # ("" = environment only).
-vault_env_file: ~/docker/stack/.env
+vault_env_file: "{{config_home}}/vault.env"
 
 # Runtime defaults. Every key here is also a config.toml key, and config.toml,
 # env vars and flags all win over these. The default provider lives in

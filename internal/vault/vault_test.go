@@ -185,16 +185,11 @@ func TestOwnTokenWinsOverSharedToken(t *testing.T) {
 		{"shared file last", "", "", "", "sf", "sf", "VAULT_TOKEN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			rest, ok := strings.CutPrefix(branding.Current().VaultEnvFile, "~/")
-			if !ok {
-				t.Skip("brand has no home-relative vault_env_file")
-			}
-			path := filepath.Join(home, rest)
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			path := filepath.Join(t.TempDir(), "vault.env")
+			b := branding.Current()
+			old := b.VaultEnvFile
+			b.VaultEnvFile = path
+			t.Cleanup(func() { b.VaultEnvFile = old })
 			content := "VAULT_URL=https://file\nVAULT_TOKEN=" + tc.sharedFile + "\n" + own + "=" + tc.ownFile + "\n"
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)

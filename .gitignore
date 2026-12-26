@@ -1,6 +1,9 @@
 # Build output
-/sutraengine
+/sutracoder
 /dist/
+
+# Maintainer notes: local only, never published
+/docs/internal/
 
 # Test artifacts
 *.test

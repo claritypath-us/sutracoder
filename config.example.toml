@@ -35,7 +35,7 @@ model = "deepinfra/deepseek-ai/DeepSeek-V4-Flash"
 
 # Override a preset: point Ollama at a LAN box.
 [providers.ollama]
-base_url = "http://192.168.0.67:11434/v1"
+base_url = "http://192.168.1.50:11434/v1"
 
 # Force the text tool protocol (auto-detected for llama.cpp templates that
 # report no tool support; set "native" or "text" to override).
@@ -45,7 +45,7 @@ tool_mode = "text"
 # A second llama.cpp box: flavor enables llama-server probing (loaded model,
 # context size, template tool support) for a custom endpoint.
 # [providers.gpubox]
-# base_url = "http://192.168.0.80:8080/v1"
+# base_url = "http://192.168.1.51:8080/v1"
 # local = true
 # flavor = "llamacpp"
 

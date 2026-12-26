@@ -24,9 +24,9 @@ func TestEmbeddedDefault(t *testing.T) {
 		"db_file":      {b.Paths.DBFile, "sutracoder.db"},
 		"credit":       {b.Splash.Credit, "A claritypath.us product. dev:vish.ganapathy"},
 		"default":      {b.Providers.Default, "llamacpp"},
-		"alias":        {b.Providers.Aliases["marga"], "marg"},
+		"alias":        {b.Providers.Aliases["claude"], "anthropic"},
 		"vault":        {strings.Join(b.VaultContexts, ","), "sutracoder,default"},
-		"vault env":    {b.VaultEnvFile, "~/docker/stack/.env"},
+		"vault env":    {b.VaultEnvFile, filepath.Join(b.ConfigHome(), "vault.env")},
 		"accent":       {b.Theme.Color("accent"), "212"},
 		"user_agent":   {b.UserAgent, "sutracoder"},
 	}
@@ -41,8 +41,8 @@ func TestEmbeddedDefault(t *testing.T) {
 		!strings.Contains(lines[2], "▄▀▀ █  █ ▀█▀ █▀▄ ▄▀▄   ▄▀▀ ▄▀▄ █▀▄ █▀▀ █▀▄") {
 		t.Errorf("logo drifted: %q", b.Logo)
 	}
-	if len(b.Providers.Presets) != 18 {
-		t.Errorf("presets = %d, want 18", len(b.Providers.Presets))
+	if len(b.Providers.Presets) != 17 {
+		t.Errorf("presets = %d, want 17", len(b.Providers.Presets))
 	}
 	if !strings.HasPrefix(b.SystemPrompt, "You are Sutracoder,") {
 		t.Errorf("system prompt not expanded: %q", b.SystemPrompt[:40])

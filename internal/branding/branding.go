@@ -584,7 +584,7 @@ func (b *Brand) finish() error {
 		b.Splash.Credit = "" // nobody to credit
 	}
 	r = b.replacer()
-	for _, s := range []*string{&b.Splash.Credit, &b.Splash.Placeholder, &b.Splash.Prompt, &b.Splash.Starting, &b.UserAgent} {
+	for _, s := range []*string{&b.Splash.Credit, &b.Splash.Placeholder, &b.Splash.Prompt, &b.Splash.Starting, &b.UserAgent, &b.VaultEnvFile} {
 		*s = r.Replace(*s)
 	}
 	expandAll(r, b.Splash.Lines)

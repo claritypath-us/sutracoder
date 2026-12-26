@@ -7,7 +7,7 @@ import (
 )
 
 func TestNormalizeProviderAliases(t *testing.T) {
-	for in, want := range map[string]string{"marga": "marg", "llama.cpp": ProviderLlamaCPP, " DeepInfra ": "deepinfra", "claude": ProviderAnthropic} {
+	for in, want := range map[string]string{"llama.cpp": ProviderLlamaCPP, " DeepInfra ": "deepinfra", "claude": ProviderAnthropic} {
 		if got := NormalizeProvider(in); got != want {
 			t.Errorf("NormalizeProvider(%q) = %q, want %q", in, got, want)
 		}
@@ -21,7 +21,7 @@ func TestLoadProviderTablesAndState(t *testing.T) {
 model = "x"
 data_dir = "` + filepath.ToSlash(dir) + `"
 [providers.ollama]
-base_url = "http://192.168.0.67:11434/v1"
+base_url = "http://192.168.1.50:11434/v1"
 [providers.Buddhi]
 base_url = "https://m.modal.run/v1"
 headers = { Modal-Key = "vault:buddhi/MODAL_KEY" }

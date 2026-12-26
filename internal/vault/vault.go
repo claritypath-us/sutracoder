@@ -96,7 +96,7 @@ func SetDefault(c *Client) (restore func()) {
 }
 
 // FromEnv builds a Client from VAULT_URL/VAULT_TOKEN, falling back to parsing
-// the brand's vault_env_file (stock: ~/docker/stack/.env) when the variables
+// the brand's vault_env_file (stock: ~/.config/sutracoder/vault.env) when the variables
 // are unset. The app's own token, <PREFIX>_VAULT_TOKEN, wins over the shared
 // VAULT_TOKEN wherever either is set. Returns nil when credentials are
 // unavailable, so callers degrade gracefully.

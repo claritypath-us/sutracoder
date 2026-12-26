@@ -137,7 +137,7 @@ func TestResolveSpecPresetsConfigAndOllamaHost(t *testing.T) {
 		"buddhi":    {BaseURL: "https://example.modal.run/v1", Headers: map[string]string{"Modal-Key": "env:TEST_MODAL_KEY"}, Model: "qwen", Local: true},
 		"deepinfra": {Model: "my/model"},
 	}
-	t.Setenv("OLLAMA_HOST", "192.168.0.67")
+	t.Setenv("OLLAMA_HOST", "192.168.1.50")
 	t.Setenv("TEST_MODAL_KEY", "secret-modal")
 	a := New(cfg, nil, nil, Options{})
 
@@ -146,7 +146,7 @@ func TestResolveSpecPresetsConfigAndOllamaHost(t *testing.T) {
 		t.Fatalf("deepinfra = %+v %v", spec, err)
 	}
 	spec, _, _ = a.resolveSpec("ollama")
-	if spec.BaseURL != "http://192.168.0.67:11434/v1" {
+	if spec.BaseURL != "http://192.168.1.50:11434/v1" {
 		t.Fatalf("ollama host = %q", spec.BaseURL)
 	}
 	spec, pc, err := a.resolveSpec("buddhi")

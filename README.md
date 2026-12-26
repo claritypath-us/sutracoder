@@ -5,7 +5,7 @@ opencode and Claude Code. It is one static binary (about 13 MB, CGO-free) that
 starts instantly. It runs a bounded **Plan → Act → Observe → Correct** loop
 against any OpenAI-compatible or Anthropic endpoint, including:
 
-- local servers: llama.cpp, Ollama, the marg proxy
+- local servers: llama.cpp, Ollama
 - pay-as-you-go APIs: DeepInfra, OpenCode Go/Zen, OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral, Gemini, xAI, Cerebras, OpenAI, Anthropic
 
 **New here? Read the [user guide](docs/USER_GUIDE.md).** It covers setup,
@@ -32,9 +32,25 @@ Features:
 
 ## Install
 
+Download the program for your system; you don't need Go or this repository.
+On Linux (x86-64):
+
 ```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/claritypath-us/sutracoder/releases/latest/download/sutracoder_linux_amd64.tar.gz \
+  | tar -xz -C ~/.local/bin sutracoder
+sutracoder --version
+```
+
+macOS, Windows and ARM downloads are on the
+[releases page](https://github.com/claritypath-us/sutracoder/releases/latest);
+the [user guide](docs/USER_GUIDE.md#2-install) has the steps for each. To build
+from source (Go 1.26 or newer):
+
+```sh
+git clone https://github.com/claritypath-us/sutracoder.git
+cd sutracoder
 go build -o ~/.local/bin/sutracoder ./cmd/sutracoder
-# or: goreleaser build --snapshot --clean
 ```
 
 ## Usage
@@ -172,7 +188,6 @@ loaded.
 |--------|----------|-----|
 | `llamacpp` (default) | `http://127.0.0.1:8080/v1` | optional `LLAMACPP_API_KEY` |
 | `ollama` | `http://127.0.0.1:11434/v1`, or `$OLLAMA_HOST` | none |
-| `marg` | `http://127.0.0.1:8010/v1` | `MARG_AUTH_TOKEN` |
 | `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` |
 | `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY` |
 | `opencode` (Zen) | `https://opencode.ai/inference/openai/v1` | `OPENCODE_API_KEY` |
@@ -201,13 +216,14 @@ Keys are resolved in this order, and are never logged or printed:
 2. A key saved from the `/connect` prompt (or `/auth set`) in
    `~/.local/share/sutracoder/credentials.json`, mode 0600. Local providers stop
    here.
-3. The edgevault vault (v2 API, `Bearer $VAULT_TOKEN`), trying each context in
+3. An [edgevault](https://github.com/claritypath-us/edgevault) vault, if you
+   run one (optional; v2 API, `Bearer $VAULT_TOKEN`), trying each context in
    `vault_contexts` (default `["sutracoder", "default"]`) in order. The key is
    named `KEY_<PROVIDER>` (`KEY_OPENAI`, `KEY_DEEP_INFRA`; a preset's
    `vault_key` overrides it). Each context is listed once, and a value is
    fetched only for a key that is there.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment or
-     `~/docker/stack/.env`. Set `SUTRACODER_VAULT_TOKEN` to give sutracoder its
+     `~/.config/sutracoder/vault.env`. Set `SUTRACODER_VAULT_TOKEN` to give sutracoder its
      own token; it wins over `VAULT_TOKEN`.
    - A vault outage or a rejected token (HTTP 401) is detected once. After
      that, sutracoder fails fast instead of hanging. A context the token may
@@ -285,7 +301,7 @@ vault_contexts = ["sutracoder", "default"]
 show_thinking = true
 
 [providers.ollama]
-base_url = "http://192.168.0.67:11434/v1"
+base_url = "http://192.168.1.50:11434/v1"
 
 [providers.mymodal]         # any OpenAI-compatible endpoint
 base_url = "https://example--serve.modal.run/v1"

@@ -4,7 +4,6 @@ project_name: sutracoder
 
 before:
   hooks:
-    - go mod tidy
     - go build ./...
 
 builds:
@@ -21,12 +20,13 @@ builds:
 
 archives:
   - id: default
-    format: tar.gz
+    formats: [tar.gz]
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
+    # No version, so releases/latest/download/<name> always works.
     name_template: >-
-      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
 
 checksum:
   name_template: checksums.txt

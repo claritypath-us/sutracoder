@@ -37,7 +37,7 @@ Claude Code. You describe a goal. The model then works on it in a loop: it plans
 reads and searches your code, edits files, runs commands and checks the
 results, until the goal is met or it needs you.
 
-- **Any model:** local llama.cpp and Ollama, the marg proxy, or a
+- **Any model:** local llama.cpp and Ollama, or a
   pay-as-you-go API such as DeepInfra, OpenCode Go, OpenRouter, Anthropic or
   OpenAI. You can switch provider or model mid-session.
 - **One small binary:** a static executable of about 13 MB with no runtime
@@ -48,18 +48,55 @@ results, until the goal is met or it needs you.
 
 ## 2. Install
 
-You need Go 1.26 or newer.
+Most people only need the program itself, one file with nothing else to
+install. You need Go and the source code only to change sutracoder.
+
+### Download the program
+
+| System | File |
+|---|---|
+| Linux, Intel or AMD (also Windows with WSL) | `sutracoder_linux_amd64.tar.gz` |
+| Linux, ARM | `sutracoder_linux_arm64.tar.gz` |
+| macOS, Apple silicon | `sutracoder_darwin_arm64.tar.gz` |
+| macOS, Intel | `sutracoder_darwin_amd64.tar.gz` |
+| Windows, Intel or AMD | `sutracoder_windows_amd64.zip` |
+| Windows, ARM | `sutracoder_windows_arm64.zip` |
+
+**Linux, macOS and WSL.** Set `FILE` to the one for your system:
 
 ```sh
-cd ~/codebox/claritypath/sutracoder
-go build -trimpath -ldflags="-s -w" -o ~/.local/bin/sutracoder ./cmd/sutracoder
+FILE=sutracoder_linux_amd64.tar.gz
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/claritypath-us/sutracoder/releases/latest/download/$FILE | tar -xz -C ~/.local/bin sutracoder
 sutracoder --version
 ```
 
-Make sure `~/.local/bin` is on your `PATH`.
+If the shell says `command not found`, add `~/.local/bin` to your `PATH`: put
+`export PATH="$HOME/.local/bin:$PATH"` in `~/.bashrc` or `~/.zshrc` and open a new
+terminal. If macOS refuses to open a file you downloaded with a browser, run
+`xattr -d com.apple.quarantine ~/.local/bin/sutracoder`.
 
-To build release archives for Linux, macOS and Windows (amd64 and arm64), run
-`goreleaser build --snapshot --clean`.
+**Windows.** WSL is recommended, because sutracoder is tested on Linux. To run it
+directly, download the zip from the
+[releases page](https://github.com/claritypath-us/sutracoder/releases/latest),
+unpack `sutracoder.exe` into a folder on your `PATH`, and install
+[Git for Windows](https://git-scm.com/download/win): the agent needs its `bash`
+on your `PATH` to run commands.
+
+`checksums.txt` on the releases page has the SHA-256 of every file. To update,
+download again. Your settings and sessions are kept.
+
+### Build from source
+
+You need [Go](https://go.dev/dl/) 1.26 or newer.
+
+```sh
+git clone https://github.com/claritypath-us/sutracoder.git
+cd sutracoder
+go build -trimpath -ldflags="-s -w" -o ~/.local/bin/sutracoder ./cmd/sutracoder
+```
+
+A program built this way shows its version as `dev`.
 
 ## 3. Quick start
 
@@ -319,7 +356,6 @@ rebranded build may ship a different list and default ([section 21](#21-white-la
 |---|---|---|---|
 | `llamacpp` | `http://127.0.0.1:8080/v1` | `LLAMACPP_API_KEY` (optional) | **Default.** In router mode, uses whichever model is loaded. |
 | `ollama` | `http://127.0.0.1:11434/v1` | none | Follows `$OLLAMA_HOST`. |
-| `marg` | `http://127.0.0.1:8010/v1` | `MARG_AUTH_TOKEN` (optional) | Your homelab routing proxy. |
 | `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | Default model: Qwen3-Coder-480B Turbo. |
 | `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY` | Default model: `kimi-k3.1-pro`. |
 | `opencode` | `https://opencode.ai/inference/openai/v1` | `OPENCODE_API_KEY` | OpenCode Zen, pay-as-you-go. |
@@ -391,8 +427,9 @@ For each provider, sutracoder looks for the key in this order:
 1. **Environment variables:** the provider's key variables, in the order listed
    in [section 7](#7-providers-and-models).
 2. **A key you saved** at the `/connect` prompt or with `/auth set`. Local
-   providers (llamacpp, ollama, marg) stop here.
-3. **The edgevault vault** (v2 API, `Authorization: Bearer $VAULT_TOKEN`).
+   providers (llamacpp, ollama) stop here.
+3. **An [edgevault](https://github.com/claritypath-us/edgevault) vault**, if you
+   run one. It is optional: a small key server that several apps can share (v2 API, `Authorization: Bearer $VAULT_TOKEN`).
    Each context in `vault_contexts` is tried in order; the default is
    `["sutracoder", "default"]`.
    - The vault key is named `KEY_<PROVIDER>`, the provider's name in upper
@@ -405,7 +442,8 @@ For each provider, sutracoder looks for the key in this order:
      key that is actually there. `/providers` and the `/connect` picker use the
      listings alone, so they never pull secret values.
    - `VAULT_URL` and `VAULT_TOKEN` come from the environment, or else from
-     `~/docker/stack/.env`.
+     `~/.config/sutracoder/vault.env` (`NAME=value` lines; keep it readable only
+     by you, or make it a link to a file you already have).
    - `SUTRACODER_VAULT_TOKEN`, from the same places, is sutracoder's own token
      and wins over `VAULT_TOKEN`. Create it in the vault's folder with
      `edgevault token add sutracoder --contexts sutracoder,default`, so
@@ -430,12 +468,9 @@ The vault is read-only, so a typed key can't be saved there. For keys shared
 across machines and apps, keep using the vault.
 
 **To add a key to the vault for sutracoder:** put it in the `sutracoder` context, or in
-`default` if other apps share it, under its `KEY_<PROVIDER>` name. Add a row to
-the context's CSV in `~/codebox/claritypath/vault/worker/secrets/`
-(`sutracoder.secrets.csv`), run `npm run deploy` from
-`~/codebox/claritypath/vault`, and check the name with
-`edgevault list sutracoder`. Then run `/providers` in sutracoder. It should
-show `key: vault sutracoder/KEY_DEEP_INFRA` (or similar).
+`default` if other apps share it, under its `KEY_<PROVIDER>` name, and deploy the
+vault as its own documentation describes. Then run `/providers` in sutracoder. It
+should show `key: vault sutracoder/KEY_DEEP_INFRA` (or similar).
 
 To search other contexts too, list them in `vault_contexts`, in order, for
 example `vault_contexts = ["sutracoder", "shared", "default"]`.
@@ -451,7 +486,7 @@ reference rather than the secret itself:
 | `vault:context/KEY` | read `KEY` from that vault context |
 | `vault:KEY` | read `KEY`, trying each context in `vault_contexts` |
 
-For example, your Google key is stored in the vault as `default/google`:
+For example, if your Google key is stored in the vault as `default/google`:
 
 ```toml
 [providers.gemini]
@@ -504,7 +539,7 @@ A missing config file is fine. A complete, commented example is in
 | Key | Meaning |
 |---|---|
 | `kind` | `"openai"` (default) or `"anthropic"`: the protocol the endpoint speaks |
-| `base_url` | API root, e.g. `http://192.168.0.67:11434/v1` |
+| `base_url` | API root, e.g. `http://192.168.1.50:11434/v1` |
 | `api_key` | a secret reference ([section 8](#8-api-keys-and-the-vault)) |
 | `api_key_env` | an extra environment variable to check first |
 | `vault_key` | the vault key name, when it isn't `KEY_<NAME>` |
@@ -521,9 +556,9 @@ A missing config file is fine. A complete, commented example is in
 Examples:
 
 ```toml
-# Ollama on the Proxmox box
+# Ollama on another machine
 [providers.ollama]
-base_url = "http://192.168.0.67:11434/v1"
+base_url = "http://192.168.1.50:11434/v1"
 
 # A pinned DeepInfra model
 [providers.deepinfra]
@@ -550,7 +585,7 @@ context_limit = 32768
 `SUTRACODER` is the brand's `env_prefix`. In a rebranded build the variables
 use its prefix instead, for example `ACME_PROVIDER`.
 
-`OLLAMA_HOST` (for example `192.168.0.67:11434`) points the `ollama` provider at
+`OLLAMA_HOST` (for example `192.168.1.50:11434`) points the `ollama` provider at
 another machine.
 
 ### Command-line flags
@@ -901,6 +936,7 @@ actual call; this happens at most twice per message.
 |---|---|
 | `~/.config/sutracoder/config.toml` | your config |
 | `~/.config/sutracoder/AGENTS.md` | global instructions |
+| `~/.config/sutracoder/vault.env` | optional: `VAULT_URL` and `VAULT_TOKEN` ([section 8](#8-api-keys-and-the-vault)) |
 | `~/.config/sutracoder/commands/` | your custom commands |
 | `~/.config/sutracoder/roles/`, `.sutracoder/roles/` | your agent roles, global and per project ([section 22](#22-agent-roles-team-and-review)) |
 | `~/.config/sutracoder/skills/` | your skills ([section 20](#20-skills)) |
@@ -922,10 +958,10 @@ own folders.
 
 | Symptom | Cause and fix |
 |---|---|
-| `llamacpp unreachable at http://127.0.0.1:8080/v1` | llama.cpp isn't running: start it with `llama-start` (check with `llama-status`), or `/connect` to another provider. |
-| `ollama unreachable at http://127.0.0.1:11434/v1` | Ollama runs on another machine: set `OLLAMA_HOST=192.168.0.67:11434`, or set `base_url` in `[providers.ollama]`. If the Proxmox container is stopped, start it (`pct start 101` on the Proxmox host). |
+| `llamacpp unreachable at http://127.0.0.1:8080/v1` | llama.cpp isn't running: start `llama-server`, or `/connect` to another provider. |
+| `ollama unreachable at http://127.0.0.1:11434/v1` | Ollama runs on another machine: set `OLLAMA_HOST=192.168.1.50:11434`, or set `base_url` in `[providers.ollama]`. |
 | `no API key for deepinfra (not in vault contexts sutracoder, default as KEY_DEEP_INFRA) …` | Add the key to the environment or the vault under that name, or type it at the `/connect` prompt ([section 8](#8-api-keys-and-the-vault)). `/providers` shows where each key resolves from. |
-| Every remote provider shows `key missing` | Check `VAULT_URL` and `VAULT_TOKEN`: export them, or check `~/docker/stack/.env`. |
+| Every remote provider shows `key missing` | Check `VAULT_URL` and `VAULT_TOKEN`: export them, or check `~/.config/sutracoder/vault.env`. No vault? Set the provider's environment variable, or enter the key with `/connect`. |
 | `vault rejected VAULT_TOKEN (HTTP 401)` (or `SUTRACODER_VAULT_TOKEN`) | The named token is wrong, was replaced, or was removed from the vault. Set the current one where you keep it. |
 | `vault context not authorized for this token (HTTP 403 …)` | The token wasn't granted that context, or the vault's `VAULT_ALLOWED_CONTEXTS` excludes it. sutracoder skips it and tries the next one. |
 | `HTTP 429 … usage limit` / `insufficient_quota` | Your credit or plan is used up. sutracoder doesn't retry this; top up, or switch provider. |
