@@ -363,3 +363,7 @@ init, which took about 0.4 s on WSL with `/mnt/c` on the path.
 | [requirements/initial_prompt.md](requirements/initial_prompt.md) | the specification of record |
 
 The spec of record is `requirements/initial_prompt.md`.
+
+## License
+
+[MIT](LICENSE)
