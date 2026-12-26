@@ -209,7 +209,7 @@ func run() (int, error) {
 		Controller: controller,
 		Events:     controller.Events(),
 		Version:    version,
-	}), tea.WithAltScreen())
+	}), tea.WithAltScreen(), tea.WithMouseCellMotion())
 
 	// Seed a resume or initial goal; runs are asynchronous and their events
 	// buffer until the TUI starts consuming them.

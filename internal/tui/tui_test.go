@@ -239,6 +239,47 @@ func TestScrollSuspendsFollow(t *testing.T) {
 	}
 }
 
+// TestWheelScrolls checks the wheel moves the transcript, leaves the input
+// alone, and resumes follow mode at the bottom.
+func TestWheelScrolls(t *testing.T) {
+	m, _ := newModel(t)
+	m.history.add("old prompt")
+	for i := 0; i < 100; i++ {
+		m = apply(m, agent.Event{Kind: agent.EventSystem, Text: "line"})
+	}
+	wheel := func(b tea.MouseButton) {
+		nm, _ := m.Update(tea.MouseMsg{Button: b, Action: tea.MouseActionPress})
+		m = nm.(model)
+	}
+	bottom := m.log.YOffset
+	wheel(tea.MouseButtonWheelUp)
+	if m.log.YOffset != bottom-wheelLines || m.follow {
+		t.Fatalf("wheel up: offset %d from %d, follow %v", m.log.YOffset, bottom, m.follow)
+	}
+	if m.input.Value() != "" {
+		t.Fatalf("wheel changed the input to %q", m.input.Value())
+	}
+	wheel(tea.MouseButtonWheelDown)
+	if m.log.YOffset != bottom || !m.follow {
+		t.Fatal("wheel down to the bottom should resume follow")
+	}
+}
+
+// TestScrollDuringApproval checks an open approval does not block scrolling.
+func TestScrollDuringApproval(t *testing.T) {
+	m, _ := newModel(t)
+	for i := 0; i < 100; i++ {
+		m = apply(m, agent.Event{Kind: agent.EventSystem, Text: "line"})
+	}
+	m.approval = &approvalPrompt{reply: make(chan agent.Decision, 1), summary: "x"}
+	m.layout()
+	before := m.log.YOffset
+	m = press(m, tea.KeyPgUp)
+	if m.log.YOffset >= before || m.approval == nil {
+		t.Fatal("pgup should scroll and keep the approval open")
+	}
+}
+
 func TestMarkdownCodeFenceAndInlineCode(t *testing.T) {
 	lines := renderMarkdown("# Title\nuse `go test`\n```go\nfunc x() {}\n```", 60)
 	plain := ansi.Strip(strings.Join(lines, "\n"))

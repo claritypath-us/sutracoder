@@ -227,9 +227,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseMsg:
+		// The wheel scrolls the transcript, even while a prompt is open.
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			return m.scroll(func(v *viewport.Model) { v.ScrollUp(wheelLines) })
+		case tea.MouseButtonWheelDown:
+			return m.scroll(func(v *viewport.Model) { v.ScrollDown(wheelLines) })
+		}
 		return m, nil
 
 	case tea.KeyMsg:
+		// Scroll keys work everywhere, so the transcript can be read before
+		// answering an approval or picker.
+		if move := scrollKey(msg.String()); move != nil {
+			return m.scroll(move)
+		}
 		if m.approval != nil {
 			return m.handleApprovalKey(msg)
 		}
@@ -395,18 +407,6 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.dirty = true
 		m.refresh()
 		return m, nil
-	case "pgup":
-		return m.scroll(func(v *viewport.Model) { v.HalfPageUp() })
-	case "pgdown":
-		return m.scroll(func(v *viewport.Model) { v.HalfPageDown() })
-	case "shift+up":
-		return m.scroll(func(v *viewport.Model) { v.ScrollUp(1) })
-	case "shift+down":
-		return m.scroll(func(v *viewport.Model) { v.ScrollDown(1) })
-	case "ctrl+home":
-		return m.scroll(func(v *viewport.Model) { v.GotoTop() })
-	case "ctrl+end":
-		return m.scroll(func(v *viewport.Model) { v.GotoBottom() })
 	case "tab":
 		if m.comp.active() {
 			m.acceptCompletion()
@@ -464,6 +464,29 @@ func (m model) quit() (tea.Model, tea.Cmd) {
 	m.history.save()
 	m.quitting = true
 	return m, tea.Quit
+}
+
+// wheelLines is how far one mouse wheel notch moves the transcript.
+const wheelLines = 3
+
+// scrollKey returns the transcript movement bound to key, or nil when the key
+// does not scroll.
+func scrollKey(key string) func(*viewport.Model) {
+	switch key {
+	case "pgup":
+		return func(v *viewport.Model) { v.HalfPageUp() }
+	case "pgdown":
+		return func(v *viewport.Model) { v.HalfPageDown() }
+	case "shift+up":
+		return func(v *viewport.Model) { v.ScrollUp(1) }
+	case "shift+down":
+		return func(v *viewport.Model) { v.ScrollDown(1) }
+	case "ctrl+home":
+		return func(v *viewport.Model) { v.GotoTop() }
+	case "ctrl+end":
+		return func(v *viewport.Model) { v.GotoBottom() }
+	}
+	return nil
 }
 
 // scroll applies a viewport movement and reconciles follow mode: scrolling

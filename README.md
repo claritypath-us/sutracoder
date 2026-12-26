@@ -108,7 +108,7 @@ in `~/.local/share/sutracoder/state.json`.
 | `Ctrl+D` | quit (on empty input) |
 | `Ctrl+T` / `Ctrl+O` | expand or collapse reasoning / tool output |
 | `Ctrl+L` | clear the screen (the session is kept) |
-| `PgUp` / `PgDn`, `Shift+↑/↓`, `Ctrl+Home/End` | scroll |
+| Mouse wheel, `PgUp` / `PgDn`, `Shift+↑/↓`, `Ctrl+Home/End` | scroll (`Shift`+drag selects text) |
 | `y` / `a` / `n` | approve once / always for this session / deny |
 | in pickers | type to filter, `↑`/`↓` choose, `Enter` select, `Esc` cancel |
 

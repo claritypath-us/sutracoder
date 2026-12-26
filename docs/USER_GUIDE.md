@@ -185,9 +185,14 @@ have a working key, and `/models` lists what the current provider serves.
 | `Ctrl+T` | expand or collapse the latest reasoning block |
 | `Ctrl+O` | expand or collapse the latest tool output |
 | `Ctrl+L` | clear the screen (the session and its context are kept) |
+| Mouse wheel | scroll the transcript |
 | `PgUp` / `PgDn` | scroll half a page |
 | `Shift+↑` / `Shift+↓` | scroll one line |
 | `Ctrl+Home` / `Ctrl+End` | jump to the top or bottom |
+
+Scrolling also works while an approval or picker is open. Because the app uses
+the mouse wheel, hold `Shift` while dragging to select text to copy (`Option`
+in iTerm2, `Fn` in macOS Terminal).
 
 ### Approvals
 

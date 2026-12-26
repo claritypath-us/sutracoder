@@ -185,7 +185,8 @@ input
 keys
   esc / ctrl+s     stop the current run      ctrl+c   stop, or quit when idle
   ctrl+t           expand/collapse thinking  ctrl+o   expand/collapse tool output
-  ctrl+l           clear screen              pgup/pgdn, shift+↑/↓  scroll
+  ctrl+l           clear screen              wheel, pgup/pgdn, shift+↑/↓  scroll
+  shift+drag       select text to copy
   in approvals:    y allow · a allow for session · n deny`)
 	return b.String(), false
 }
