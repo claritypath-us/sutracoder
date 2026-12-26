@@ -118,6 +118,9 @@ type App struct {
 	sideUnpriced bool
 	// rolesActive is set while /team or /review roles run.
 	rolesActive bool
+	// side tracks background work that is not a run (/models, /diff, !command)
+	// and reports through a system event.
+	side sync.WaitGroup
 
 	catOnce sync.Once
 	cat     *catalog.Catalog
@@ -176,6 +179,17 @@ func (a *App) Skills() []skills.Skill { return skills.Discover(a.Workspace()) }
 
 // Events returns the read side of the event bus the UI renders from.
 func (a *App) Events() <-chan agent.Event { return a.events }
+
+// SideDone returns a channel that is closed once background commands such as
+// /models have posted their output. The caller must keep reading Events.
+func (a *App) SideDone() <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		a.side.Wait()
+		close(done)
+	}()
+	return done
+}
 
 // emit posts an event from a background goroutine (may block briefly when
 // the UI is behind — that backpressure is intended).
@@ -528,7 +542,7 @@ func (a *App) runShell(command string) {
 		a.notify("usage: !<shell command>")
 		return
 	}
-	go func() {
+	a.side.Go(func() {
 		a.emit(agent.Event{Kind: agent.EventSystem, Text: "$ " + command})
 		res := a.engine.RunShell(a.baseCtx, command, 0)
 		out := strings.TrimRight(res.Stdout, "\n")
@@ -543,7 +557,7 @@ func (a *App) runShell(command string) {
 		a.mu.Lock()
 		a.shellContext = append(a.shellContext, fmt.Sprintf("<shell_command>\n$ %s\n%s\n[exit %d]\n</shell_command>", command, out, code))
 		a.mu.Unlock()
-	}()
+	})
 }
 
 // firstLine returns the first line of s clipped to n runes.

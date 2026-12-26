@@ -321,7 +321,7 @@ func (a *App) cmdModel(args []string, _ string) (string, bool) {
 // cmdModels lists served models (or refreshes the catalog).
 func (a *App) cmdModels(args []string, _ string) (string, bool) {
 	if len(args) > 0 && args[0] == "refresh" {
-		go func() {
+		a.side.Go(func() {
 			dest := catalog.DefaultPaths()[0]
 			a.emit(agent.Event{Kind: agent.EventSystem, Text: "downloading models.dev catalog…"})
 			if err := catalog.Refresh(a.baseCtx, dest); err != nil {
@@ -335,11 +335,11 @@ func (a *App) cmdModels(args []string, _ string) (string, bool) {
 			}
 			a.mu.Unlock()
 			a.emit(agent.Event{Kind: agent.EventSystem, Text: "✓ catalog updated: " + dest})
-		}()
+		})
 		return "", false
 	}
 	query := parseModelQuery(args)
-	go func() {
+	a.side.Go(func() {
 		ctx, cancel := context.WithTimeout(a.baseCtx, 15*time.Second)
 		defer cancel()
 		name := a.Provider()
@@ -402,7 +402,7 @@ func (a *App) cmdModels(args []string, _ string) (string, bool) {
 		}
 		b.WriteString("switch with /model <id>")
 		a.emit(agent.Event{Kind: agent.EventSystem, Text: b.String()})
-	}()
+	})
 	return "", false
 }
 
@@ -643,14 +643,14 @@ func (a *App) cmdDiff(args []string, _ string) (string, bool) {
 	if len(args) > 0 {
 		target = " -- " + shellQuote(args[0])
 	}
-	go func() {
-		res := a.engine.RunShell(a.baseCtx, "git --no-pager diff --stat"+target+" && echo && git --no-pager diff"+target, 30*time.Second)
+	a.side.Go(func() {
+		res := a.engine.RunShell(a.baseCtx, "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'not a git repository'; exit 0; }; git --no-pager diff --stat"+target+" && echo && git --no-pager diff"+target, 30*time.Second)
 		out := strings.TrimSpace(res.Stdout)
 		if out == "" || out == "(no output)" {
 			out = "no uncommitted changes"
 		}
 		a.emit(agent.Event{Kind: agent.EventSystem, Text: out})
-	}()
+	})
 	return "", false
 }
 

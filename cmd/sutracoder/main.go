@@ -262,6 +262,11 @@ func runHeadless(c *app.App, resumeID, text string, quiet bool) int {
 		if c.Running() && !drain(c, quiet) {
 			return 1
 		}
+		printSide(c)
+		return 0
+	case strings.HasPrefix(trimmed, "!"):
+		c.Submit(trimmed) // runs a shell command, not the model
+		printSide(c)
 		return 0
 	}
 	c.Submit(text)
@@ -269,6 +274,32 @@ func runHeadless(c *app.App, resumeID, text string, quiet bool) int {
 		return 1
 	}
 	return 0
+}
+
+// printSide prints what commands such as /models and /diff report from the
+// background. It is the answer, so it goes to stdout.
+func printSide(c *app.App) {
+	show := func(ev agent.Event) {
+		if ev.Kind == agent.EventSystem {
+			fmt.Println(ev.Text)
+		}
+	}
+	done := c.SideDone()
+	for {
+		select {
+		case ev := <-c.Events():
+			show(ev)
+		case <-done:
+			for {
+				select {
+				case ev := <-c.Events():
+					show(ev)
+				default:
+					return
+				}
+			}
+		}
+	}
 }
 
 // drain prints events until the current run ends; reports success.

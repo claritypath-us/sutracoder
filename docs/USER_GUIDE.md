@@ -772,6 +772,7 @@ sutracoder -p "add a --verbose flag to cmd/tool" --yes
 git diff | sutracoder -p - "review this diff for bugs"
 sutracoder -c -p "now add tests for it"          # continue the last session
 sutracoder -p /providers                          # slash commands work too
+sutracoder -p "/models tools"                     # their output goes to stdout
 sutracoder -m deepinfra/Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo -p "explain main.go"
 ```
 
