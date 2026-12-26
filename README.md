@@ -1,6 +1,20 @@
-# sutracoder
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/logo-dark.png">
+    <img src="brand/logo/logo-light.png" alt="SütraCoder" width="560">
+  </picture>
+</h1>
 
-A lean, provider-agnostic agentic coding CLI in Go, built in the style of
+<p align="center"><strong>OK. Now code!</strong></p>
+
+<p align="center">
+  <a href="https://github.com/claritypath-us/sutracoder/actions/workflows/ci.yml"><img src="https://github.com/claritypath-us/sutracoder/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/claritypath-us/sutracoder/releases/latest"><img src="https://img.shields.io/github/v/release/claritypath-us/sutracoder?color=0ff2d0&labelColor=1a1a3e" alt="Latest release"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/claritypath-us/sutracoder?color=0ff2d0&labelColor=1a1a3e" alt="Go version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffa813?labelColor=1a1a3e" alt="MIT license"></a>
+</p>
+
+**sutracoder** is a lean, provider-agnostic agentic coding CLI in Go, built in the style of
 opencode and Claude Code. It is one static binary (about 13 MB, CGO-free) that
 starts instantly. It runs a bounded **Plan → Act → Observe → Correct** loop
 against any OpenAI-compatible or Anthropic endpoint, including:

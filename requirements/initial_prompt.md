@@ -1,7 +1,7 @@
 # Project Specification: Sutracoder (Go Edition)
 **Goal:** Build a high-performance, agentic CLI coding harness in Go. The tool operates in an iterative "Plan-Act-Observe-Correct" loop, allowing an LLM to explore a codebase, edit files, and execute shell commands to achieve a user-defined goal — under hard resource bounds and explicit safety rules.
 
-**Branding:** The product, binary, module, and config namespace are all `sutracoder`. The splash wordmark is plain text; there is no bitmap logo asset. User documentation lives in `docs/USER_GUIDE.md`.
+**Branding:** The product, binary, module, and config namespace are all `sutracoder`. The splash wordmark is plain text; bitmap logos (`brand/logo/`) are used only on GitHub and in the docs, never embedded in the binary. User documentation lives in `docs/USER_GUIDE.md`.
 
 ## 1. Technical Stack (Strict Requirements)
 - **Language:** Go 1.26+ (latest stable; for performance and static binary compilation). Note: the Charm/modernc dependency tree currently requires a 1.26 toolchain, so the effective minimum is 1.26 even though 1.24 was the original target.

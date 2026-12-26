@@ -21,7 +21,7 @@ identity:
   name: sutracoder
   # display_name is how the product refers to itself (system prompt, splash).
   # Empty = name with a capital first letter.
-  display_name: "sütra ⭗"
+  display_name: "sütra"
   # binary is the command name shown in usage/help text. Keep it in step with
   # .goreleaser.yaml (builds.binary) and the cmd/ directory you build.
   binary: "{{name}}"
@@ -59,10 +59,10 @@ splash:
   # logo_file (a path relative to the brand folder; wins when set).
   logo: |2
     ╭──────────────────────────────────────────────────────────────╮
-    │       ▀  ▀                                                   │
-    │   ▄▀▀ █  █ ▀█▀ █▀▄ ▄▀▄   ▄▀▀ ▄▀▄ █▀▄ █▀▀ █▀▄                 │
-    │   ▀▀▄ █  █  █  █▀▄ █▀█   █   █ █ █ █ █▀▀ █▀▄                 │
-    │   ▀▀   ▀▀   ▀  ▀ ▀ ▀ ▀    ▀▀  ▀  ▀▀  ▀▀▀ ▀ ▀                 │
+    │       ▀  ▀                                          ╭─╮      │
+    │   ▄▀▀ █  █ ▀█▀ █▀▄ ▄▀▄   ▄▀▀ ▄▀▄ █▀▄ █▀▀ █▀▄      ╱╭╯╳╰╮╲    │
+    │   ▀▀▄ █  █  █  █▀▄ █▀█   █   █ █ █ █ █▀▀ █▀▄      ╲╰╮╳●╯╱    │
+    │   ▀▀   ▀▀   ▀  ▀ ▀ ▀ ▀    ▀▀  ▀  ▀▀  ▀▀▀ ▀ ▀        ╰─╯      │
     ╰──────────────────────────────────────────────────────────────╯
   logo_file: ""
   show_version: true

@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../brand/logo/logo-dark.png">
+  <img src="../brand/logo/logo-light.png" alt="SütraCoder" width="360">
+</picture>
+
 # sutracoder user guide
 
 This guide covers everything from a first run to custom commands and scripting.

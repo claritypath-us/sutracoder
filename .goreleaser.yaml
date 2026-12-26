@@ -35,3 +35,10 @@ changelog:
   sort: asc
   filters:
     exclude: ["^docs:", "^test:", "^chore:"]
+
+release:
+  header: |
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/claritypath-us/sutracoder/main/brand/logo/logo-dark.png">
+      <img src="https://raw.githubusercontent.com/claritypath-us/sutracoder/main/brand/logo/logo-light.png" alt="SütraCoder" width="420">
+    </picture>

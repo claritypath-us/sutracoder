@@ -2,16 +2,20 @@
 #
 # Each value is an ANSI-256 color number ("212") or a hex color ("#ff5fd7").
 # A key left out of an override keeps the embedded default.
+#
+# The stock palette follows the logo (brand/logo/): teal #0ff2d0,
+# amber #ffa813 and navy #1a1a3e. Terminals without true color get the
+# nearest color they have.
 
 colors:
-  logo: "212"            # splash wordmark
-  accent: "212"          # prompt marker, user bar, headings, spinner, plan title
+  logo: "#0ff2d0"         # splash wordmark
+  accent: "#0ff2d0"       # prompt marker, user bar, headings, spinner, plan title
   user_text: "255"       # the user's own messages
   command: "141"         # echoed slash commands
   system: "250"          # system / feedback messages
   dim: "243"             # secondary text, pending tools, collapsed reasoning
   error: "203"           # errors, failed diffs lines, destructive-action border
-  warning: "214"         # warnings, approval border, active plan step
+  warning: "#ffa813"      # warnings, approval border, active plan step
   success: "78"          # finished tools, added diff lines, done plan steps
   tool_name: "75"
   tool_output: "246"     # tool output, block quotes, pending plan steps
@@ -20,7 +24,7 @@ colors:
   reasoning: "245"       # expanded model reasoning
   rule: "238"            # turn separators, plan sidebar border
   status_fg: "250"
-  status_bg: "236"
+  status_bg: "#1a1a3e"
   completion: "250"
-  completion_selected_fg: "230"
-  completion_selected_bg: "62"
+  completion_selected_fg: "#0ff2d0"
+  completion_selected_bg: "#2b2a66"

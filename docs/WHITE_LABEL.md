@@ -76,6 +76,8 @@ brand/
 ├── brand.yaml        # identity, paths, splash, defaults, features
 ├── providers.yaml    # provider presets, aliases, default provider
 ├── theme.yaml        # TUI colors
+├── sutracoder.png    # logo master (not embedded)
+├── logo/             # README, avatar and social images (not embedded)
 ├── prompts/
 │   ├── system.md     # base system prompt
 │   ├── init.md       # what /init asks for
@@ -209,7 +211,12 @@ The brand changes everything a user sees. To also rename the *artifact*:
 2. In [`.goreleaser.yaml`](../.goreleaser.yaml), set `project_name` and
    `builds[].binary` to the new name, or build with
    `go build -o acme ./cmd/sutracoder`.
-3. Optionally replace the repo's `README.md` and `docs/`.
+3. In `.goreleaser.yaml`, also replace the logo in `release.header`.
+4. Replace the images in `brand/logo/`: `logo-light.png` and `logo-dark.png`
+   (README, user guide and release notes), `icon.png` (square avatar) and
+   `social-preview.png` (1280×640, uploaded in the GitHub repo settings).
+   They are never compiled into the binary.
+5. Optionally replace the repo's `README.md` and `docs/`.
 
 The Go module path and the `cmd/sutracoder` folder stay as they are. Users
 never see them, and leaving them alone keeps rebases onto upstream clean.

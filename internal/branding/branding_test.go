@@ -16,8 +16,8 @@ func TestEmbeddedDefault(t *testing.T) {
 	}
 	checks := map[string][2]string{
 		"name":         {b.Identity.Name, "sutracoder"},
-		"display_name": {b.Identity.DisplayName, "sütra ⭗"},
-		"splash lines": {strings.Join(b.Splash.Lines, "|"), "sütra ⭗|OK. Now code!"},
+		"display_name": {b.Identity.DisplayName, "sütra"},
+		"splash lines": {strings.Join(b.Splash.Lines, "|"), "sütra|OK. Now code!"},
 		"binary":       {b.Identity.Binary, "sutracoder"},
 		"env_prefix":   {b.EnvPrefix, "SUTRACODER"},
 		"config_dir":   {b.Paths.ConfigDir, "sutracoder"},
@@ -28,7 +28,7 @@ func TestEmbeddedDefault(t *testing.T) {
 		"alias":        {b.Providers.Aliases["claude"], "anthropic"},
 		"vault":        {strings.Join(b.VaultContexts, ","), "sutracoder,default"},
 		"vault env":    {b.VaultEnvFile, filepath.Join(b.ConfigHome(), "vault.env")},
-		"accent":       {b.Theme.Color("accent"), "212"},
+		"accent":       {b.Theme.Color("accent"), "#0ff2d0"},
 		"user_agent":   {b.UserAgent, "sutracoder"},
 	}
 	for k, c := range checks {
@@ -45,7 +45,7 @@ func TestEmbeddedDefault(t *testing.T) {
 	if len(b.Providers.Presets) != 17 {
 		t.Errorf("presets = %d, want 17", len(b.Providers.Presets))
 	}
-	if !strings.HasPrefix(b.SystemPrompt, "You are sütra ⭗,") {
+	if !strings.HasPrefix(b.SystemPrompt, "You are sütra,") {
 		t.Errorf("system prompt not expanded: %q", b.SystemPrompt[:40])
 	}
 	if b.Defaults.MaxTurns != 100 || b.Defaults.MaxToolOutputBytes != 30720 || !b.Defaults.ShowThinking {
